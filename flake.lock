@@ -1,0 +1,45 @@
+{
+  "nodes": {
+    "chompi-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1793490716,
+        "narHash": "sha256-tzMIeeaUJnxiM1rmeHLHOfLq9iGuzl5lZ3BB+FNg0LM=",
+        "owner": "ugrossek",
+        "repo": "CHOMPI",
+        "rev": "8478c9c93081eae87ea9416d187e8044fa5f51bd",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ugrossek",
+        "repo": "CHOMPI",
+        "rev": "8478c9c93081eae87ea9416d187e8044fa5f51bd",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1795371335,
+        "narHash": "sha256-oa2P5WZer1A4wuhatl92JyHHEjrrOdIyuvTuI5LUi9Q=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "619c39f6eac5d1ed6b8f073a9414baf7034b2356",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixpkgs-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "chompi-src": "chompi-src",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}
