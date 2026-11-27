@@ -216,6 +216,26 @@ namespace chompi
         // pwm->Stop();
     }
 
+    // ======== LED color constants ========
+    static constexpr float white[3]     = {1.f, 1.f, 1.f};
+    static constexpr float red[3]       = {1.f, 0.f, 0.f};
+    static constexpr float orange[3]    = {1.f, .6f, .24f};
+    static constexpr float yellow[3]    = {1.f, .95f, 0.05f};
+    static constexpr float green[3]     = {0.f, 1.f, 0.f};
+    static constexpr float med_green[3] = {.14f, 1.f, .5f};
+    static constexpr float teal[3]      = {.14f, 1.f, .92f};
+    static constexpr float med_blue[3]  = {0.f, .84f, 1.f};
+    static constexpr float blue[3]      = {0.f, 0.f, 1.f};
+    static constexpr float purple[3]    = {.58f, .05f, 1.f};
+    static constexpr float pink[3]      = {1.f, .36f, .62f};
+
+    // Ordered sequence multiplicity colors (excluding white = playing and off = 0 notes)
+    static constexpr const float* kSeqNoteColors[] = {
+        red, orange, yellow, green, med_green,
+        teal, med_blue, blue, purple, pink
+    };
+    static constexpr size_t kMaxNotesPerKey = sizeof(kSeqNoteColors) / sizeof(kSeqNoteColors[0]);
+
     // ======== helper functions for color crossfading ========
     // TODO: condense this to one RGB thing with the daisy::Color rather than 3 calls
     float color_xfade(float start, float end, float idx)

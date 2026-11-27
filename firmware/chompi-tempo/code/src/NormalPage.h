@@ -115,17 +115,7 @@ namespace chompi
     uint8_t led_pth_cache[kNumPthLeds][3]; /**< RGB data */
     uint8_t led_smt_cache[kNumSmtLeds][3]; /**< RGB data */
 
-    static const float white[3] = {1.f, 1.f, 1.f};
-    static const float red[3] = {1.f, 0.f, 0.f};
-    static const float orange[3] = {1.f, .6f, .24f};
-    static const float yellow[3] = {1.f, .95f, 0.05f};
-    static const float green[3] = {0.f, 1.f, 0.f};
-    static const float med_green[3] = {.14f, 1.f, .5f};
-    static const float teal[3] = {.14f, 1.f, .92f};
-    static const float med_blue[3] = {0.f, .84f, 1.f};
-    static const float blue[3] = {0.f, 0.f, 1.f};
-    static const float purple[3] = {.58f, .05f, 1.f};
-    static const float pink[3] = {1.f, .36f, .62f};
+    // LED color constants and kSeqNoteColors / kMaxNotesPerKey are defined in temp_led_stuff.h
 
     static const uint8_t knob_num_pages[6] = {3, 2, 2, 2, 1, 2};
 
@@ -235,24 +225,36 @@ namespace chompi
                 freeze_pressed = false;
             }
 
+            bool cur_sustain = arpSeq_->getSustain();
+            if (cur_sustain && !prev_sustain_) {
+                ClearKeyPressState();
+            }
+            prev_sustain_ = cur_sustain;
+
+            if (arpSeq_->getLatch()) {
+                for (size_t i = 7; i < (25 + 7); ++i) {
+                    if (key_pressed_[i] && !key_long_handled_[i] &&
+                        (now - key_press_time_[i] > ArpeggiatorSequencer::kLongPressDurationMs)) {
+                        key_long_handled_[i] = true;
+                        arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::REMOVE_LAST,
+                            static_cast<float>(key_map[i] - 60), i, 127.f));
+                    }
+                }
+            }
+
             for(size_t i = 7; i < (25 + 7); i++)
             {
                 if (arpSeq_->isKeyPlaying(i) || (arpSeq_->isRestPlaying(i) && arpSeq_->getPlay(1) && fx_->getEngine() == SLICE)) {
                     SetSmtLedFloat(led_map[i], 1.f, 1.f, 1.f);
                 }
-                else if (arpSeq_->getLatch() && arpSeq_->isKeyInSeq(i, fx_->getEngine())) {
-                    if (i == 28 && fx_->getEngine() == SLICE) {
-                        float ledcolors[3];
-                        arpSeq_->getColors(ledcolors);
-                        SetSmtLedFloat(led_map[i], ledcolors[0], ledcolors[1], ledcolors[2]);
+                else if (arpSeq_->getLatch()) {
+                    size_t count = arpSeq_->getKeyCount(i, fx_->getEngine());
+                    if (count == 0) {
+                        SetSmtLed(led_map[i], 0, 0, 0);
                     }
                     else {
-                        if (fx_->getEngine() == CHROMATIC) {
-                            SetSmtLedFloat(led_map[i], 1.f, 0.f, 0.f);
-                        }
-                        else {
-                            SetSmtLedFloat(led_map[i], yellow[0], yellow[1], yellow[2]);
-                        }
+                        size_t color_idx = std::min(count - 1, kMaxNotesPerKey - 1);
+                        SetSmtLedFloat(led_map[i], kSeqNoteColors[color_idx][0], kSeqNoteColors[color_idx][1], kSeqNoteColors[color_idx][2]);
                     }
                 }
                 else {
@@ -640,6 +642,9 @@ namespace chompi
             {
                 last_arm_blink = System::GetNow();
                 arpSeq_->setLatch(rising);
+                if (!arpSeq_->getLatch()) {
+                    ClearKeyPressState();
+                }
 
                 hw_->queueMidiCC(midi_channel[fx_->getEngine()], 15, rising ? 127 : 0);
                 break;
@@ -686,31 +691,34 @@ namespace chompi
             // keys
             default:
                 float transpose_nn = fx_->getEngine() == CHROMATIC ? static_cast<float>(key_map[buttonID] - 60) : 0.f;
+                bool is_chromatic_rest = (fx_->getEngine() == CHROMATIC && buttonID == 28 && arpSeq_->getLatch());
                 if (rising)
                 {
                     // real keypress
                     if(!isRetriggering)
                     {
-                        if (arpSeq_->getPlay(fx_->getEngine())) {
-                            arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, 
-                                static_cast<float>(key_map[buttonID] - 60), buttonID, 127.f));
-                        }
-                        else if (arpSeq_->getLatch()) {
-                            if (!(arpSeq_->getSustain() && arpSeq_->isKeyInSeq(buttonID, fx_->getEngine()))) {
-                                engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, 
+                        if (arpSeq_->getLatch()) {
+                            if (!is_chromatic_rest && !arpSeq_->getPlay(fx_->getEngine()) &&
+                                !(arpSeq_->getSustain() && arpSeq_->isKeyInSeq(buttonID, fx_->getEngine()))) {
+                                engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
                                     transpose_nn, buttonID, 127.f));
                             }
-
-                            arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, 
+                            if (buttonID < 32) {
+                                key_pressed_[buttonID] = true;
+                                key_long_handled_[buttonID] = false;
+                                key_press_time_[buttonID] = System::GetNow();
+                            }
+                        }
+                        else if (arpSeq_->getPlay(fx_->getEngine())) {
+                            arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
                                 static_cast<float>(key_map[buttonID] - 60), buttonID, 127.f));
-
                         }
                         else {
-                            engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, 
+                            engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
                                 transpose_nn, buttonID, 127.f));
                         }
-                        
-                        if (!arpSeq_->getPlay(fx_->getEngine())) {
+
+                        if (!is_chromatic_rest && !arpSeq_->getPlay(fx_->getEngine())) {
                             hw_->queueMidiNote(midi_channel[fx_->getEngine()], key_map[buttonID], 127, NoteOn);
                         }
                     }
@@ -720,15 +728,27 @@ namespace chompi
                     if(!isRetriggering)
                     {
                         //regular key mode. Stop transpose_nn_ is 0 because you don't need it? Seems a bit weird
-                        if (!arpSeq_->getSustain() && !arpSeq_->checkNotePlaying(key_map[buttonID] - 60)) {
-                            engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP, 
+                        if (!is_chromatic_rest && !arpSeq_->getSustain() && !arpSeq_->checkNotePlaying(key_map[buttonID] - 60)) {
+                            engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
                                 transpose_nn, buttonID, 127.f));
                         }
-                        if (arpSeq_->getPlay(fx_->getEngine()) || (arpSeq_->getLatch() && !arpSeq_->getSustain())) {
-                            arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP, 
+                        if (arpSeq_->getLatch()) {
+                            if (buttonID < 32) {
+                                bool captured_by_sustain = arpSeq_->getSustain() &&
+                                    (key_press_time_[buttonID] <= arpSeq_->getSustainActivatedTime());
+                                if (key_pressed_[buttonID] && !key_long_handled_[buttonID] && !captured_by_sustain) {
+                                    arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
+                                        static_cast<float>(key_map[buttonID] - 60), buttonID, 127.f));
+                                }
+                                key_pressed_[buttonID] = false;
+                                key_long_handled_[buttonID] = false;
+                            }
+                        }
+                        else if (arpSeq_->getPlay(fx_->getEngine())) {
+                            arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
                                 static_cast<float>(key_map[buttonID] - 60), buttonID, 127.f));
                         }
-                        if (!arpSeq_->getPlay(fx_->getEngine()) && !arpSeq_->getSustain()) {
+                        if (!is_chromatic_rest && !arpSeq_->getPlay(fx_->getEngine()) && !arpSeq_->getSustain()) {
                             hw_->queueMidiNote(midi_channel[fx_->getEngine()], key_map[buttonID], 127, NoteOff);
                         }
                     }
@@ -901,7 +921,22 @@ namespace chompi
 
         inline void SetInitIgnore(bool ignore) { init_ignore = ignore; }
 
+        void OnFocusLost() override {
+            ClearKeyPressState();
+        }
+
+        void ClearKeyPressState() {
+            for (size_t i = 0; i < 32; ++i) {
+                key_pressed_[i] = false;
+                key_long_handled_[i] = false;
+            }
+        }
+
     private:
+        uint32_t key_press_time_[32] = {0};
+        bool key_pressed_[32] = {false};
+        bool key_long_handled_[32] = {false};
+        bool prev_sustain_ = false;
         Hardware *hw_;
         BaseEngine **engines_;
         ArpeggiatorSequencer *arpSeq_;

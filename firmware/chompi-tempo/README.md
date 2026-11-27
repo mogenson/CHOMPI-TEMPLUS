@@ -1,6 +1,15 @@
-# CHOMPI — TEMPO v1.0 Firmware
+# CHOMPI — TEMPO v1.0 Firmware (TEMPEST Variation)
 
 The pattern generator firmware for **CHOMPI**: the counterpart to TAPE.
+
+## TEMPEST Variation Changes
+
+- **Multi-note sequencer entry (short press vs. long press)**: In sequencer/latch mode, hardware keyboard keys no longer toggle a note on and off with repeated presses.
+  - **Short press (≤ 1000 ms)**: Appends the note to the sequence on key release, allowing duplicate entries of the same key (up to 10 per key). Both the Chromatic and Slice engines share a 10-color LED progression (`red` → `orange` → `yellow` → `green` → `med_green` → `teal` → `med_blue` → `blue` → `purple` → `pink`) to indicate how many times a key appears in the sequence.
+  - **Long press (> 1000 ms)**: Removes the most recently entered occurrence of that key once per hold (no auto-repeat while held; release and long-press again to remove another).
+  - **External MIDI**: MIDI `NoteOn` continues to add notes immediately without long-press deletion.
+- **Slice 16 removal**: Special toggling/cycling on `KEY_15` in the Slice engine has been removed. `KEY_15` now adds notes for slice 15 on short press and removes them on long press like any other key, leaving slice 16 unreachable.
+- **Chromatic rest key**: In the Chromatic engine's sequencer/latch mode, `KEY_15` (and incoming MIDI note 72) enters a silent rest step on short press (and `KEY_15` removes the last rest on long press) without triggering audio or MIDI notes.
 
 ---
 

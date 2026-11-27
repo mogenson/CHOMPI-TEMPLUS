@@ -564,10 +564,6 @@ class sampleEngine : public BaseEngine {
         return -99.f;
     }
 
-    void setLastSlice(bool t) {
-        return;
-    }
-
     float masterCutoff;
     float encoder_chunk;
 

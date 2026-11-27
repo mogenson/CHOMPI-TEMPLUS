@@ -15,6 +15,7 @@ struct KeyRequest
     {
         START,
         STOP,
+        REMOVE_LAST,
         DUMMY,
     };
 
@@ -88,7 +89,6 @@ class BaseEngine {
     virtual void handleRetrigEnv(bool on, size_t key) = 0;
     virtual void getActiveKeys(uint16_t *activeKeys, float *nns) = 0;
     virtual float chokeVoice(size_t voice) = 0;
-    virtual void setLastSlice(bool t) = 0;
 
     FIFO<KeyRequest, 64> request_fifo;
 

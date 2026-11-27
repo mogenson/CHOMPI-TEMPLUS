@@ -93,7 +93,6 @@ class sliceEngine : public BaseEngine {
         stored_release_ = .005f;
 
         reduce_ = false;
-        last_key_tog_ = false;
 
         sample_vol_ = sample_vol_target_ = .6f;
         global_pitch_ = 1.f;
@@ -184,12 +183,6 @@ class sliceEngine : public BaseEngine {
         if (idx != -1) {
             int p;
             myVoices[idx].gate_ = true;
-            if (key == 28) {
-                void *temp = last_key_tog_ ? mySlices[14].start : mySlices[15].start;
-                size_t temp2 = last_key_tog_ ? mySlices[14].numSamples : mySlices[15].numSamples;
-                myVoices[idx].setStartEnd(temp, temp2);
-                last_key_tog_ = !last_key_tog_;
-            }
             if (transpose_nn != myVoices[idx].nn) {
                 myVoices[idx].setFrequency(keyToFrequency(transpose_nn));
                 myVoices[idx].nn = transpose_nn;
@@ -235,15 +228,7 @@ class sliceEngine : public BaseEngine {
 
             // Assign the new note to the selected voice
             if (voiceToSteal != -1) {
-                if (key == 28) {
-                    void *temp = last_key_tog_ ? mySlices[14].start : mySlices[15].start;
-                    size_t temp2 = last_key_tog_ ? mySlices[14].numSamples : mySlices[15].numSamples;
-                    myVoices[voiceToSteal].setStartEnd(temp, temp2);
-                    last_key_tog_ = !last_key_tog_;
-                }
-                else {
-                    myVoices[voiceToSteal].setStartEnd(mySlices[sliceMap[key]].start, mySlices[sliceMap[key]].numSamples);
-                }
+                myVoices[voiceToSteal].setStartEnd(mySlices[sliceMap[key]].start, mySlices[sliceMap[key]].numSamples);
                 myVoices[voiceToSteal].setFrequency(keyToFrequency(transpose_nn));
                 myVoices[voiceToSteal].key = key;
                 myVoices[voiceToSteal].nn = transpose_nn;
@@ -579,13 +564,9 @@ class sliceEngine : public BaseEngine {
             mySlices[i].numSamples = slice_size_;
         }
         for (size_t i = 0; i < NUM_VOICES; ++i) {
-            if (myVoices[i].key == 28) {
-                void *t1 = last_key_tog_ ? mySlices[15].start : mySlices[14].start;
-                size_t t2 = last_key_tog_ ? mySlices[15].numSamples : mySlices[14].numSamples;
-                myVoices[i].setStartEnd(t1, t2);
-            }
-            else {
-                myVoices[i].setStartEnd(mySlices[sliceMap[myVoices[i].key]].start, mySlices[sliceMap[myVoices[i].key]].numSamples);
+            int key = myVoices[i].key;
+            if (key >= 0 && key < 32 && sliceMap[key] != 99) {
+                myVoices[i].setStartEnd(mySlices[sliceMap[key]].start, mySlices[sliceMap[key]].numSamples);
             }
         }
     }
@@ -609,12 +590,7 @@ class sliceEngine : public BaseEngine {
         return -99.f;
     }
 
-    void setLastSlice(bool t) {
-        last_key_tog_ = t;
-    }
-
     SliceInfo mySlices[kMaxSlices];
-    bool last_key_tog_;
 
     uint8_t voice_slot_;
     float sample_vol_, sample_vol_target_;

@@ -80,6 +80,7 @@ class MidiManager {
                             break;
 
                         float transpose_nn = fx_->getEngine() == CHROMATIC ? static_cast<float>(key - 36) : 0.f;
+                        bool is_chromatic_rest = (fx_->getEngine() == CHROMATIC && midi2key[key] == 28 && arpSeq_->getLatch());
 
                         if (arpSeq_->getPlay(fx_->getEngine())) {
                             arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, 
@@ -89,8 +90,10 @@ class MidiManager {
                             arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, 
                                 key - 36, midi2key[key], event.data[1] + 1));
 
-                            engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, 
-                                transpose_nn, midi2key[key], event.data[1] + 1));
+                            if (!is_chromatic_rest) {
+                                engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, 
+                                    transpose_nn, midi2key[key], event.data[1] + 1));
+                            }
                         }
                         else {
                             engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, 
@@ -106,8 +109,9 @@ class MidiManager {
                             break;
 
                         float transpose_nn = fx_->getEngine() == CHROMATIC ? static_cast<float>(key - 36) : 0.f;
+                        bool is_chromatic_rest = (fx_->getEngine() == CHROMATIC && midi2key[key] == 28 && arpSeq_->getLatch());
 
-                        if (!arpSeq_->getSustain() && !arpSeq_->checkNotePlaying(transpose_nn)) {
+                        if (!is_chromatic_rest && !arpSeq_->getSustain() && !arpSeq_->checkNotePlaying(transpose_nn)) {
                             engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP, 
                                 transpose_nn, midi2key[key], 127.f));
                         }
