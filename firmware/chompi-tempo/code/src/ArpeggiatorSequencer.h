@@ -667,7 +667,7 @@ class ArpeggiatorSequencer {
 
     bool isKeyInSeq(size_t key, size_t eng) {
         for (size_t i = 0; i < notes[eng].size(); ++i) {
-            if (notes[eng][i].key_ == key) {
+            if (notes[eng][i].key_ == static_cast<int8_t>(key)) {
                 return true;
             }
         }
@@ -676,7 +676,7 @@ class ArpeggiatorSequencer {
 
     bool isRestPlaying(size_t key) {
         for (size_t i = 0; i < notes[1].size(); ++i) {
-            if (notes[1][curIdx[1]].key_ == key) {
+            if (notes[1][curIdx[1]].key_ == static_cast<int8_t>(key)) {
                 return true;
             }
         }
@@ -776,14 +776,14 @@ class ArpeggiatorSequencer {
                 switch (pattern_[i]) {
                     case SEQUENCE: {
                         curIdx[i]++;
-                        if (curIdx[i] > notes[i].size() - 1) {
+                        if (curIdx[i] > static_cast<int>(notes[i].size()) - 1) {
                             curIdx[i] = 0;
                         }
                     }
                     break;
                     case ARP_UP: {
                         curIdx[i]++;
-                        if (curIdx[i] > notes[i].size() - 1) {
+                        if (curIdx[i] > static_cast<int>(notes[i].size()) - 1) {
                             curIdx[i] = 0;
                         }
                     }
@@ -799,7 +799,7 @@ class ArpeggiatorSequencer {
                         static bool up_;
                         if (up_) {
                             curIdx[i]++;
-                            if (curIdx[i] > notes[i].size() - 1) {
+                            if (curIdx[i] > static_cast<int>(notes[i].size()) - 1) {
                                 curIdx[i]--;
                                 up_ = false;
                             }
@@ -827,14 +827,14 @@ class ArpeggiatorSequencer {
         switch (pattern_[engine_type_]) {
             case SEQUENCE: {
                 next_note = curIdx[engine_type_] + 1;
-                if (next_note > notes[engine_type_].size() - 1) {
+                if (next_note > static_cast<int32_t>(notes[engine_type_].size()) - 1) {
                     next_note = 0;
                 }
             }
             break;
             case ARP_UP: {
                 next_note = curIdx[engine_type_] + 1;
-                if (next_note > notes[engine_type_].size() - 1) {
+                if (next_note > static_cast<int32_t>(notes[engine_type_].size()) - 1) {
                     next_note = 0;
                 }
             }
@@ -850,7 +850,7 @@ class ArpeggiatorSequencer {
                 static bool up_;
                 if (up_) {
                     next_note = curIdx[engine_type_] + 1;
-                    if (next_note > notes[engine_type_].size() - 1) {
+                    if (next_note > static_cast<int32_t>(notes[engine_type_].size()) - 1) {
                         next_note--;
                         up_ = false;
                     }

@@ -12,7 +12,8 @@ LDSCRIPT = chompi_sram.lds
 LDSCRIPT=chompi_sram.lds
 
 # FreeRTOS coreJSON
-C_SOURCES = ../libs/coreJSON/source/core_json.c
+C_SOURCES = ../libs/coreJSON/source/core_json.c \
+	syscalls.c
 C_INCLUDES +=  -I../libs/coreJSON/source/include
 
 # Sources
@@ -29,3 +30,5 @@ DAISYSP_DIR = ../libs/DaisySP
 # Core location, and generic Makefile
 SYSTEM_FILES_DIR = $(LIBDAISY_DIR)/core
 include $(SYSTEM_FILES_DIR)/Makefile
+
+LDFLAGS += -Wl,--no-warn-rwx-segments

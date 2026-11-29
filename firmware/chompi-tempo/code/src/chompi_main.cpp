@@ -189,12 +189,6 @@ void InitMidiClockTimer()
     tim_cfg.dir    = TimerHandle::Config::CounterDir::UP;
     tim_cfg.enable_irq = true;
 
-    float bpm = 160.f;
-    float midi_clock_hz = bpm * 24.f / 60.f; // 24 PPQN
-    uint32_t timer_tick_rate = 1000000;     // 1 MHz
-    uint32_t prescaler = ((tim_base_freq * 2) / timer_tick_rate) - 1;
-    uint32_t arr = static_cast<uint32_t>(timer_tick_rate / midi_clock_hz) - 1;
-
     midi_clock_timer.Init(tim_cfg);
     midi_clock_timer.SetPrescaler(239);
     midi_clock_timer.SetPeriod(15624);

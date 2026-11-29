@@ -548,11 +548,9 @@ class granularDelay {
                 myVoices[i].updateTempo(delay_samples_, write_head_);
             }
             size_t div = clock_manager_->getClockDivPos(0);
-            float clock_mult = 1.f;
             clock_interval_ = 1;
             if (div > 2){
                 clock_interval_ = 2;
-                clock_mult = 2.f;
             }
 
             if (clock_edge_) {

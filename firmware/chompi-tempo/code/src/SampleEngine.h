@@ -380,7 +380,7 @@ class sampleEngine : public BaseEngine {
 
     bool isKeyPlaying(size_t key) override {
         for (int i = 0; i < NUM_VOICES; ++i) {
-            if (myVoices[i].key == key && myVoices[i].amp_env.IsRunning()) {
+            if (myVoices[i].key == static_cast<int>(key) && myVoices[i].amp_env.IsRunning()) {
                 return true;
             }
         }
@@ -532,7 +532,7 @@ class sampleEngine : public BaseEngine {
     void handleRetrigEnv(bool on, size_t key) override {
         size_t idx = 0;
         for (size_t i = 0; i < NUM_VOICES; ++i) {
-            if (myVoices[i].key == key) {
+            if (myVoices[i].key == static_cast<int>(key)) {
                 idx = i;
                 break;
             }

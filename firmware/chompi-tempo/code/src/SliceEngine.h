@@ -396,7 +396,7 @@ class sliceEngine : public BaseEngine {
 
     bool isKeyPlaying(size_t key) override {
         for (int i = 0; i < NUM_VOICES; ++i) {
-            if (myVoices[i].key == key && myVoices[i].gate_) {
+            if (myVoices[i].key == static_cast<int>(key) && myVoices[i].gate_) {
                 return true;
             }
         }
@@ -551,7 +551,7 @@ class sliceEngine : public BaseEngine {
     void handleRetrigEnv(bool on, size_t key) override {
         size_t idx = 0;
         for (size_t i = 0; i < NUM_VOICES; ++i) {
-            if (myVoices[i].key == key) {
+            if (myVoices[i].key == static_cast<int>(key)) {
                 idx = i;
                 break;
             }
@@ -575,7 +575,7 @@ class sliceEngine : public BaseEngine {
         size_t slice_size_ = cur_sample_size_ / kMaxSlices;
 
         for (size_t i = 0; i < kMaxSlices; ++i) {
-            mySlices[i].start = sample_start_ + (window_start_ + i * slice_size_) * 4;
+            mySlices[i].start = static_cast<uint8_t*>(sample_start_) + (window_start_ + i * slice_size_) * 4;
             mySlices[i].numSamples = slice_size_;
         }
         for (size_t i = 0; i < NUM_VOICES; ++i) {

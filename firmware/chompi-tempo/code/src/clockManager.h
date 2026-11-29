@@ -269,9 +269,6 @@ class clockManager {
     }
 
     void processMidiClock() {
-        // Exponential smoothing factor (0 < alpha <= 1)
-        constexpr float alpha = 0.1f;
-
         AvgIdx++;
         // increment MIDI counters for existing logic
         MIDIcounter[0]++;

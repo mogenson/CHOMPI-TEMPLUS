@@ -13,10 +13,10 @@ class sampleManager {
 
     void Init(void *start_addr, FileStreamingManager *fm, float sr) {
 
-        sdram_start_addr_ = start_addr + 7680000; // Skip first ~4MB (960,000 floats) We need to skip over where delay is
+        sdram_start_addr_ = static_cast<uint8_t*>(start_addr) + 7680000; // Skip first ~4MB (960,000 floats) We need to skip over where delay is
 
         sdram_buff_ptr_ = sdram_start_addr_;
-        sdram_buff_end_ = sdram_buff_ptr_ + 1920000; // 10 seconds of stereo 2 byte int16 samples
+        sdram_buff_end_ = static_cast<uint8_t*>(sdram_buff_ptr_) + 1920000; // 10 seconds of stereo 2 byte int16 samples
 
         sdram_write_ptr_ = sdram_buff_end_; //Preset samples go at the end of buffer
 
@@ -115,7 +115,7 @@ class sampleManager {
                 file_manager_->request_fifo.PushBack(readReq);
 
                 loadedSamples[0][i].start = sdram_write_ptr_;
-                sdram_write_ptr_ += 1920000;
+                sdram_write_ptr_ = static_cast<uint8_t*>(sdram_write_ptr_) + 1920000;
             }
         }
 
@@ -133,7 +133,7 @@ class sampleManager {
                 file_manager_->request_fifo.PushBack(readReq);
 
                 loadedSamples[1][i].start = sdram_write_ptr_;
-                sdram_write_ptr_ += 1920000;
+                sdram_write_ptr_ = static_cast<uint8_t*>(sdram_write_ptr_) + 1920000;
             }
         }
 
@@ -335,7 +335,7 @@ class sampleManager {
     }
 
     void copyRamToRam(size_t src, size_t dst, size_t engine) {
-        sdram_write_ptr_ = sdram_buff_end_ + 1920000 * (dst - 1);
+        sdram_write_ptr_ = static_cast<uint8_t*>(sdram_buff_end_) + 1920000 * (dst - 1);
         if (src == 15) {
             memcpy(sdram_write_ptr_, loadedSamples[0][14].start, loadedSamples[0][14].numSamples * sizeof(int16_t) * 2);
         }
@@ -505,13 +505,13 @@ class samplePlayer {
         *right = s162f(static_cast<int16_t>(r_interp)) * crossfadeEnv * clickEnv;
 
         if (should_crossfade_  && loop) {
-            if (phaseAccumulator > crossfade_start_loop_ && !reverse && !crossfading_ || phaseAccumulator < crossfade_start_loop_ && reverse && !crossfading_) {
+            if ((phaseAccumulator > crossfade_start_loop_ && !reverse && !crossfading_) || (phaseAccumulator < crossfade_start_loop_ && reverse && !crossfading_)) {
                 crossfading_ = true;
                 crossfade_counter_ = 0.f;
             }
         }
         else if (!loop) {
-            if (phaseAccumulator > crossfade_start_click_ && !reverse && !click_crossfading_ || phaseAccumulator < crossfade_start_click_ && reverse && !click_crossfading_) {
+            if ((phaseAccumulator > crossfade_start_click_ && !reverse && !click_crossfading_) || (phaseAccumulator < crossfade_start_click_ && reverse && !click_crossfading_)) {
                 click_crossfading_ = true;
                 click_crossfade_counter_ = 0.f;
             }
