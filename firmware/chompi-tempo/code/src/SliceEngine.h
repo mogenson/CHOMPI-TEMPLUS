@@ -109,6 +109,13 @@ class sliceEngine : public BaseEngine {
     }
 
     void Process(const float *const *in, float **out, size_t size) override {
+        if (bank_loading_) {
+            for (size_t i = 0; i < size; ++i) {
+                out[0][i] = 0.f;
+                out[1][i] = 0.f;
+            }
+            return;
+        }
         float outl[size];
         float outr[size];
         for (size_t i = 0; i < size; ++i) {
@@ -155,7 +162,9 @@ class sliceEngine : public BaseEngine {
         while (!request_fifo.IsEmpty())
         {
             KeyRequest req = request_fifo.PopFront();
-            
+            if (bank_loading_) {
+                continue;
+            }
             if (req.key_ < 0 || req.key_ > 31) {
                 continue;
             }
@@ -406,16 +415,32 @@ class sliceEngine : public BaseEngine {
         sample_manager_->saveSlot(slot, 1);
     }
 
+    void saveFileToSlot(size_t slot, size_t bank) override {
+        sample_manager_->saveSlot(slot, 1, bank);
+    }
+
     void deleteSlot(size_t slot) override {
         sample_manager_->deleteSlot(slot, 1);
     }
 
-    void copySlot(size_t src, size_t dst, size_t src_engine, size_t dst_engine) {
+    void deleteSlot(size_t slot, size_t bank) override {
+        sample_manager_->deleteSlot(slot, 1, bank);
+    }
+
+    void copySlot(size_t src, size_t dst, size_t src_engine, size_t dst_engine) override {
         sample_manager_->copySlot(src, dst, src_engine, dst_engine);
+    }
+
+    void copySlot(size_t src, size_t dst, size_t src_engine, size_t dst_engine, size_t src_bank, size_t dst_bank) override {
+        sample_manager_->copySlot(src, dst, src_engine, dst_engine, src_bank, dst_bank);
     }
 
     bool isValidSample(size_t slot) override {
         return sample_manager_->isValidSample(slot, 1);
+    }
+
+    bool isValidSampleInBank(size_t slot, size_t bank) override {
+        return sample_manager_->isValidSampleInBank(slot, 1, bank);
     }
 
     void setAttack(float amount) override {

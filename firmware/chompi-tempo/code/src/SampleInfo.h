@@ -4,6 +4,7 @@
 
 enum SampleStatus {
     EMPTY,
+    UNLOADED,
     LOADING,
     LOADED,
     FAILED

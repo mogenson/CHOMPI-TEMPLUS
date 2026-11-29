@@ -13,6 +13,7 @@ struct SavedState {
     float out_gain;
     float comp;
     float in_gain;
+    size_t bank;
     size_t sample_slot;
     size_t monitor_mode;
     size_t pattern;
@@ -78,6 +79,7 @@ class StateSaver {
         states_[slot].out_gain = st->out_gain;
         states_[slot].comp = st->comp;
         states_[slot].in_gain = st->in_gain;
+        states_[slot].bank = st->bank;
         states_[slot].sample_slot = st->sample_slot;
         states_[slot].monitor_mode = st->monitor_mode;
         states_[slot].pattern = st->pattern;

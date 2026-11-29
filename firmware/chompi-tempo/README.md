@@ -10,6 +10,10 @@ The pattern generator firmware for **CHOMPI**: the counterpart to TAPE.
   - **External MIDI**: MIDI `NoteOn` continues to add notes immediately without long-press deletion.
 - **Slice 16 removal**: Special toggling/cycling on `KEY_15` in the Slice engine has been removed. `KEY_15` now adds notes for slice 15 on short press and removes them on long press like any other key, leaving slice 16 unreachable.
 - **Chromatic rest key**: In the Chromatic engine's sequencer/latch mode, `KEY_15` (and incoming MIDI note 72) enters a silent rest step on short press (and `KEY_15` removes the last rest on long press) without triggering audio or MIDI notes.
+- **5 sample banks per engine (`a`–`e`)**:
+  - **Bank switching & LED colors**: In the shift menu (`CHOMPI` key held with toggle up), pressing the already-active engine key (`KEY_16` for Chromatic, `KEY_17` for Slice) cycles through banks `a`–`e` (`purple` → `orange` → `teal` → `dark_orange` → `yellow_green`), matching TAPE's bank colors. Pressing the inactive engine key switches engines without reloading.
+  - **Loading & completion feedback**: Switching banks stops the sequencer/arpeggiator and mutes that engine while streaming the new bank's 14 samples from the SD card into SDRAM. During loading, the active engine LED and pending keys pulse in the target bank color, loaded keys light solid, failed loads light red, and all loaded keys flash white on completion.
+  - **Cross-bank Save / Copy / Erase & A/B states**: Save (`KEY_25`), Copy (`KEY_24`, including cross-bank SD-to-SD copies), and Erase (`KEY_23`) support targeting any engine and bank. A/B state recall and `presets.json` store per-bank state (legacy 3D `presets.json` files are automatically migrated into bank `a`).
 
 ---
 
@@ -50,9 +54,14 @@ bin/                      bootloader binary and install script
 
 ## SD card layout
 
-The card holds the firmware binary, the sample folders, and two JSON files: `options.json`
-(global settings) and `presets.json` (per-slot knob settings state). All samples are 48 kHz,
-16-bit stereo WAV, and are limited to 10 seconds per sample slot.
+The card holds the firmware binary, the sample folders (`Chromatic/`, `Slice/`, and `Buffer/`),
+and two JSON files: `options.json` (global settings) and `presets.json` (per-engine, per-bank,
+per-slot knob settings state). On multi-firmware launcher cards, TEMPO automatically changes into
+`/TEMPO` on boot (falling back to the card root if `/TEMPO` is absent).
+
+Samples are named `chroma_<a-e><1-14>.wav` in `Chromatic/`, `slice_<a-e><1-14>.wav` in `Slice/`,
+and `buffer.wav` in `Buffer/`. All samples are 48 kHz, 16-bit stereo WAV, and are limited to
+10 seconds (1,920,000 bytes) per sample slot.
 
 ## Support Guidelines
 

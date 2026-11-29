@@ -71,9 +71,13 @@ class BaseEngine {
     virtual bool isKeyPlaying(size_t key) = 0;
     virtual void setSample(size_t slot) = 0;
     virtual void saveFileToSlot(size_t slot) = 0;
+    virtual void saveFileToSlot(size_t slot, size_t bank) = 0;
     virtual void deleteSlot(size_t slot) = 0;
+    virtual void deleteSlot(size_t slot, size_t bank) = 0;
     virtual void copySlot(size_t src, size_t dst, size_t src_engine, size_t dst_engine) = 0;
+    virtual void copySlot(size_t src, size_t dst, size_t src_engine, size_t dst_engine, size_t src_bank, size_t dst_bank) = 0;
     virtual bool isValidSample(size_t slot) = 0;
+    virtual bool isValidSampleInBank(size_t slot, size_t bank) = 0;
     virtual void setAttack(float amount) = 0;
     virtual void setRelease(float amount) = 0;
     virtual void setStartPoint(float val) = 0;
@@ -90,6 +94,11 @@ class BaseEngine {
     virtual void getActiveKeys(uint16_t *activeKeys, float *nns) = 0;
     virtual float chokeVoice(size_t voice) = 0;
 
+    void setBankLoading(bool loading) { bank_loading_ = loading; }
+    bool isBankLoading() const { return bank_loading_; }
+
     FIFO<KeyRequest, 64> request_fifo;
 
+    protected:
+    bool bank_loading_ = false;
 };

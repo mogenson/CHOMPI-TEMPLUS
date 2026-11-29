@@ -31,6 +31,7 @@ namespace daisy
             MASS_READ_INT16,
             WRITE,
             MASS_WRITE,
+            SD_COPY,
             CLOSE,
             HEADER,
             UNLINK,
@@ -45,6 +46,8 @@ namespace daisy
         SampleFifo *fifo_;
         void *pcmMemory;
         SampleInfo *sample_info_;
+        const char *src_fname_;
+        FIL *dst_fil_;
 
         /** constructor for full request data */
         FileRequest(Type type,
@@ -53,7 +56,9 @@ namespace daisy
                     size_t bytes,
                     SampleFifo *fifo,
                     void *pcm_mem,
-                    SampleInfo *info
+                    SampleInfo *info,
+                    const char *src_filename = nullptr,
+                    FIL *dst_fileptr = nullptr
                     )
             : type_(type),
               fil_(fileptr),
@@ -61,7 +66,9 @@ namespace daisy
               size_in_bytes_(bytes),
               fifo_(fifo),
               pcmMemory(pcm_mem),
-              sample_info_(info)
+              sample_info_(info),
+              src_fname_(src_filename),
+              dst_fil_(dst_fileptr)
         {
         }
 
@@ -73,7 +80,9 @@ namespace daisy
               size_in_bytes_(0),
               fifo_(nullptr),
               pcmMemory(nullptr),
-              sample_info_(nullptr)
+              sample_info_(nullptr),
+              src_fname_(nullptr),
+              dst_fil_(nullptr)
         {
         }
     };
@@ -97,7 +106,7 @@ namespace daisy
          *  Requests generated and pushed to the back from inside the AudioCallback,
          *  or from UI/MIDI interactions outside of the callback.
          */
-        FIFO<FileRequest, 96> request_fifo;
+        FIFO<FileRequest, 128> request_fifo;
         FIFO<FileRequest, 32> debug_fifo;
 
         void Init(float samplerate)

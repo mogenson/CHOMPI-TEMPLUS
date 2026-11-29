@@ -3,6 +3,7 @@
 #include "temp_led_stuff.h"
 
 constexpr uint8_t kSlotNone = 100;
+static_assert(chompi::PresetManager::kMaxBanks == sampleManager::kMaxBanks, "PresetManager and sampleManager bank counts must match");
 
 namespace chompi
 {
@@ -24,7 +25,7 @@ namespace chompi
         };
 
         void Init(fxEngine *fx, clockManager *clock_manager, Hardware *hw, ArpeggiatorSequencer *arpSeq, 
-                    float** enc_arr, const float** def_arr, uint8_t* page, PresetManager* pre, bool ps_quant, 
+                    sampleManager *sManager, float** enc_arr, const float** def_arr, uint8_t* page, PresetManager* pre, bool ps_quant, 
                     StateSaver *stateSaver, BaseEngine **engines, OptionsManager *options)
         {
             hw_ = hw;
@@ -32,6 +33,7 @@ namespace chompi
             fx_ = fx;
             clock_manager_ = clock_manager;
             arpSeq_ = arpSeq;
+            sManager_ = sManager;
             presets_ = pre;
             state_ = stateSaver;
             enc_values = enc_arr;
@@ -44,7 +46,12 @@ namespace chompi
 
             input_toggled_ = false;
 
-            key_color = &purple[0];
+            key_color = kBankColors[0];
+            ss_bank = 0;
+            ss_engine = CHROMATIC;
+            cs_bank = kSlotNone;
+            cs_engine = kSlotNone;
+            bank_flash_end_time_ = 0;
 
             last_blink = System::GetNow();
 
@@ -75,6 +82,12 @@ namespace chompi
             /** PTH leds */
             float r, g, b;
             uint32_t now = System::GetNow();
+
+            for (size_t e = 0; e < 2; ++e) {
+                if (engines_[e]->isBankLoading() && sManager_->checkBankLoaded(e)) {
+                    finishBankSwitch(e);
+                }
+            }
 
             if(now - last_blink > 250)
             {
@@ -449,67 +462,122 @@ namespace chompi
             SetSmtLedFloat(4, 0.f, 0.f, 0.f);
             SetSmtLedFloat(led_sel, pink[0], .7f * pink[1], .7f * pink[2]);
 
-            // white keys
-            for (size_t i = 1; i < 16; i++)
-            {
-                if(no_sd_card_ && i != 15)
-                    SetSmtLedFloat(25 - i, red[0], red[1], red[2]);
-                else if(preset_mode == PresetMode::SAVE_SEL && i == 15)
-                    SetSmtLedFloat(25 - i, pink[0], pink[1], pink[2]);
-                else if(selected_slot == i && preset_mode == PresetMode::SAVE_SEL)
-                    SetSmtLedFloat(25 - i, blue[0], blue[1], blue[2]);
-                else if(selected_slot == i && preset_mode == PresetMode::ERASE_SEL)
-                    SetSmtLedFloat(25 - i, red[0], red[1], red[2]);
-                else if(selected_slot == i && preset_mode == PresetMode::COPY_DEST)
-                    SetSmtLedFloat(25 - i, blue[0], blue[1], blue[2]);
-                else if((selected_slot == i && preset_mode == PresetMode::COPY_SRC) || (copy_src == i && preset_mode == PresetMode::COPY_DEST))
-                    SetSmtLedFloat(25 - i, green[0], green[1], green[2]);
-                else if(engines_[fx_->getEngine()]->getVoiceSlot() == i && preset_mode == PresetMode::NONE)
-                    SetSmtLedFloat(25 - i, 1.f, 1.f, 1.f);
-                else if (
-                    preset_mode == PresetMode::SAVE_SEL 
-                    || preset_mode == PresetMode::ERASE_SEL
-                    || preset_mode == PresetMode::COPY_SRC
-                    || preset_mode == PresetMode::COPY_DEST
-                )
-                {
-                    if (!blink_state)
-                        SetSmtLedFloat(25 - i, 0.f, 0.f, 0.f);
-                    else if(preset_mode == PresetMode::ERASE_SEL && i == 15)
-                        SetSmtLedFloat(25 - i, 0.f, 0.f, 0.f);
-                    else if (i == 15 && engines_[0]->isValidSample(i))
-                        SetSmtLedFloat(25 - i, .4f * pink[0], .4f * pink[1], .4f * pink[2]);
-                    else if(engines_[0]->isValidSample(i) && fx_->getEngine() == CHROMATIC)
-                        SetSmtLedFloat(25 - i, .4f * purple[0], .4f * purple[1], .4f * purple[2]);
-                    else if (engines_[1]->isValidSample(i) && fx_->getEngine() == SLICE)
-                        SetSmtLedFloat(25 - i, .4f * med_green[0], .4f * med_green[1], .4f * med_green[2]);
-                    else if (
-                        preset_mode == PresetMode::SAVE_SEL
-                        || preset_mode == PresetMode::COPY_DEST
-                    )
-                    {
-                        SetSmtLedFloat(25 - i, .4f, .4f, .4f);
-                    }
-                    else
-                        SetSmtLedFloat(25 - i, 0.f, 0.f, 0.f);
-                }
-                else if (i == 15 && engines_[0]->isValidSample(i))
-                        SetSmtLedFloat(25 - i, pink[0], pink[1], pink[2]);
-                else if(engines_[0]->isValidSample(i) && fx_->getEngine() == CHROMATIC)
-                        SetSmtLedFloat(25 - i, purple[0], purple[1], purple[2]);
-                else if (engines_[1]->isValidSample(i) && fx_->getEngine() == SLICE)
-                        SetSmtLedFloat(25 - i, med_green[0], med_green[1], med_green[2]);
-                else
-                    SetSmtLedFloat(25 - i, 0.f, 0.f, 0.f);
-            }
+            size_t cur_eng = fx_->getEngine();
+            uint8_t cur_bank = sManager_->getActiveBank(cur_eng);
+            key_color = kBankColors[cur_bank];
 
             // banks
             SetSmtLedFloat(0, 0.f, 0.f, 0.f);
             SetSmtLedFloat(1, 0.f, 0.f, 0.f);
-            int e = fx_->getEngine();
 
-            if(!no_sd_card_) {
-                SetSmtLedFloat(e, orange[0], orange[1], orange[2]);
+            if (sManager_->isBankLoading(cur_eng)) {
+                uint32_t phase = now % 250;
+                float tri = phase < 125 ? static_cast<float>(phase) / 125.f : static_cast<float>(250 - phase) / 125.f;
+                float pulse = 0.25f + 0.75f * tri;
+                if (!no_sd_card_) {
+                    SetSmtLedFloat(cur_eng, key_color[0] * pulse, key_color[1] * pulse, key_color[2] * pulse);
+                }
+                for (size_t i = 1; i < 15; ++i) {
+                    SampleStatus st_slot = sManager_->getSlotStatus(i - 1, cur_eng, cur_bank);
+                    if (st_slot == SampleStatus::LOADED) {
+                        SetSmtLedFloat(25 - i, key_color[0], key_color[1], key_color[2]);
+                    }
+                    else if (st_slot == SampleStatus::LOADING) {
+                        SetSmtLedFloat(25 - i, key_color[0] * 0.35f * pulse, key_color[1] * 0.35f * pulse, key_color[2] * 0.35f * pulse);
+                    }
+                    else if (st_slot == SampleStatus::FAILED) {
+                        SetSmtLedFloat(25 - i, red[0], red[1], red[2]);
+                    }
+                    else {
+                        SetSmtLedFloat(25 - i, 0.f, 0.f, 0.f);
+                    }
+                }
+                if (engines_[0]->isValidSample(15)) {
+                    SetSmtLedFloat(10, pink[0], pink[1], pink[2]);
+                }
+                else {
+                    SetSmtLedFloat(10, 0.f, 0.f, 0.f);
+                }
+            }
+            else if (now < bank_flash_end_time_) {
+                uint32_t rem = bank_flash_end_time_ - now;
+                float fade = rem > 200 ? 0.f : static_cast<float>(200 - rem) / 200.f;
+                float eng_r = color_xfade(1.f, key_color[0], fade);
+                float eng_g = color_xfade(1.f, key_color[1], fade);
+                float eng_b = color_xfade(1.f, key_color[2], fade);
+                if (!no_sd_card_) {
+                    SetSmtLedFloat(cur_eng, eng_r, eng_g, eng_b);
+                }
+                for (size_t i = 1; i < 15; ++i) {
+                    if (engines_[cur_eng]->isValidSample(i)) {
+                        SetSmtLedFloat(25 - i, eng_r, eng_g, eng_b);
+                    }
+                    else {
+                        SetSmtLedFloat(25 - i, 0.f, 0.f, 0.f);
+                    }
+                }
+                if (engines_[0]->isValidSample(15)) {
+                    SetSmtLedFloat(10, pink[0], pink[1], pink[2]);
+                }
+                else {
+                    SetSmtLedFloat(10, 0.f, 0.f, 0.f);
+                }
+            }
+            else {
+                if(!no_sd_card_) {
+                    SetSmtLedFloat(cur_eng, key_color[0], key_color[1], key_color[2]);
+                }
+
+                // white keys
+                for (size_t i = 1; i < 16; i++)
+                {
+                    if(no_sd_card_ && i != 15)
+                        SetSmtLedFloat(25 - i, red[0], red[1], red[2]);
+                    else if(preset_mode == PresetMode::SAVE_SEL && i == 15)
+                        SetSmtLedFloat(25 - i, pink[0], pink[1], pink[2]);
+                    else if(ss_bank == cur_bank && ss_engine == cur_eng && selected_slot == i && preset_mode == PresetMode::SAVE_SEL)
+                        SetSmtLedFloat(25 - i, blue[0], blue[1], blue[2]);
+                    else if(ss_bank == cur_bank && ss_engine == cur_eng && selected_slot == i && preset_mode == PresetMode::ERASE_SEL)
+                        SetSmtLedFloat(25 - i, red[0], red[1], red[2]);
+                    else if(ss_bank == cur_bank && ss_engine == cur_eng && selected_slot == i && preset_mode == PresetMode::COPY_DEST)
+                        SetSmtLedFloat(25 - i, blue[0], blue[1], blue[2]);
+                    else if((ss_bank == cur_bank && ss_engine == cur_eng && selected_slot == i && preset_mode == PresetMode::COPY_SRC)
+                            || (cs_bank == cur_bank && cs_engine == cur_eng && copy_src == i && preset_mode == PresetMode::COPY_DEST))
+                        SetSmtLedFloat(25 - i, green[0], green[1], green[2]);
+                    else if(engines_[cur_eng]->getVoiceSlot() == i && preset_mode == PresetMode::NONE)
+                        SetSmtLedFloat(25 - i, 1.f, 1.f, 1.f);
+                    else if (
+                        preset_mode == PresetMode::SAVE_SEL 
+                        || preset_mode == PresetMode::ERASE_SEL
+                        || preset_mode == PresetMode::COPY_SRC
+                        || preset_mode == PresetMode::COPY_DEST
+                    )
+                    {
+                        if (!blink_state)
+                            SetSmtLedFloat(25 - i, 0.f, 0.f, 0.f);
+                        else if(preset_mode == PresetMode::ERASE_SEL && i == 15)
+                            SetSmtLedFloat(25 - i, 0.f, 0.f, 0.f);
+                        else if (i == 15 && engines_[0]->isValidSample(i))
+                            SetSmtLedFloat(25 - i, .4f * pink[0], .4f * pink[1], .4f * pink[2]);
+                        else if(engines_[cur_eng]->isValidSample(i))
+                            SetSmtLedFloat(25 - i, .4f * key_color[0], .4f * key_color[1], .4f * key_color[2]);
+                        else if (
+                            preset_mode == PresetMode::SAVE_SEL
+                            || preset_mode == PresetMode::COPY_DEST
+                        )
+                        {
+                            SetSmtLedFloat(25 - i, .4f, .4f, .4f);
+                        }
+                        else
+                            SetSmtLedFloat(25 - i, 0.f, 0.f, 0.f);
+                    }
+                    else if (i == 15 && engines_[0]->isValidSample(i))
+                            SetSmtLedFloat(25 - i, pink[0], pink[1], pink[2]);
+                    else if(engines_[cur_eng]->isValidSample(i))
+                            SetSmtLedFloat(25 - i, key_color[0], key_color[1], key_color[2]);
+                    else
+                        SetSmtLedFloat(25 - i, 0.f, 0.f, 0.f);
+                }
             }
 
             // ========   send the data   =========
@@ -649,26 +717,26 @@ namespace chompi
             return true;
         }
 
-        void DumpValuePresets(uint8_t slot)
+        void DumpValuePresets(uint8_t slot, size_t mode, size_t bank)
         {
-            size_t mode = fx_->getEngine();
-            presets_->SetValue(enc_values[0][0], mode, slot, 0); // pitch
-            presets_->SetValue(enc_values[1][0], mode, slot, 1); // sample volume
-            presets_->SetValue(enc_values[2][0], mode, slot, 2); // filter
-            presets_->SetValue(enc_values[0][1], mode, slot, 3); // sample start
-            presets_->SetValue(enc_values[1][1], mode, slot, 4); // attack
-            presets_->SetValue(enc_values[0][2], mode, slot, 5); // sample end
-            presets_->SetValue(enc_values[1][2], mode, slot, 6); // release
-            presets_->SetValue(pan, mode, slot, 7);              // pan
-            presets_->SetValue(reduce, mode, slot, 8);          // sample rate reduction
-            presets_->SetValue(loop, mode, slot, 9);            // loop
-            presets_->SetValue(sustain, mode, slot, 10);         // sustain
+            presets_->SetValue(enc_values[0][0], mode, bank, slot, 0); // pitch
+            presets_->SetValue(enc_values[1][0], mode, bank, slot, 1); // sample volume
+            presets_->SetValue(enc_values[2][0], mode, bank, slot, 2); // filter
+            presets_->SetValue(enc_values[0][1], mode, bank, slot, 3); // sample start
+            presets_->SetValue(enc_values[1][1], mode, bank, slot, 4); // attack
+            presets_->SetValue(enc_values[0][2], mode, bank, slot, 5); // sample end
+            presets_->SetValue(enc_values[1][2], mode, bank, slot, 6); // release
+            presets_->SetValue(pan, mode, bank, slot, 7);              // pan
+            presets_->SetValue(reduce, mode, bank, slot, 8);          // sample rate reduction
+            presets_->SetValue(loop, mode, bank, slot, 9);            // loop
+            presets_->SetValue(sustain, mode, bank, slot, 10);         // sustain
         }
 
         void SetVoiceSlot(size_t slot)
         {
             size_t mode = fx_->getEngine();
-            engines_[fx_->getEngine()]->setSample(slot);
+            size_t bank = sManager_->getActiveBank(mode);
+            engines_[mode]->setSample(slot);
 
             if(slot == 14)
             {
@@ -686,17 +754,17 @@ namespace chompi
             }
             else
             {
-                enc_values[0][0] = presets_->GetValue(mode, slot, 0); // pitch
-                enc_values[1][0] = presets_->GetValue(mode, slot, 1); // sample volume
-                enc_values[2][0] = presets_->GetValue(mode, slot, 2); // filter
-                enc_values[0][1] = presets_->GetValue(mode, slot, 3); // sample start
-                enc_values[1][1] = presets_->GetValue(mode, slot, 4); // attack
-                enc_values[0][2] = presets_->GetValue(mode, slot, 5); // sample end
-                enc_values[1][2] = presets_->GetValue(mode, slot, 6); // release
-                pan = presets_->GetValue(mode, slot, 7);              // pan
-                reduce = presets_->GetValue(mode, slot, 8);          // sample rate reduction
-                loop = presets_->GetValue(mode, slot, 9);            // loop
-                sustain = presets_->GetValue(mode, slot, 10);         // sustain
+                enc_values[0][0] = presets_->GetValue(mode, bank, slot, 0); // pitch
+                enc_values[1][0] = presets_->GetValue(mode, bank, slot, 1); // sample volume
+                enc_values[2][0] = presets_->GetValue(mode, bank, slot, 2); // filter
+                enc_values[0][1] = presets_->GetValue(mode, bank, slot, 3); // sample start
+                enc_values[1][1] = presets_->GetValue(mode, bank, slot, 4); // attack
+                enc_values[0][2] = presets_->GetValue(mode, bank, slot, 5); // sample end
+                enc_values[1][2] = presets_->GetValue(mode, bank, slot, 6); // release
+                pan = presets_->GetValue(mode, bank, slot, 7);              // pan
+                reduce = presets_->GetValue(mode, bank, slot, 8);          // sample rate reduction
+                loop = presets_->GetValue(mode, bank, slot, 9);            // loop
+                sustain = presets_->GetValue(mode, bank, slot, 10);         // sustain
             }
             engines_[mode]->setGlobalPitchFree(enc_values[0][0]);
             engines_[mode]->setSampleVolume(enc_values[1][0]);
@@ -717,6 +785,13 @@ namespace chompi
         {
             if(isRetriggering)
                 return true;
+            if (sManager_->isBankLoading(0) || sManager_->isBankLoading(1)) {
+                if (buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_26)) {
+                    chompi_key_pressed = numberOfPresses == 1;
+                    return false;
+                }
+                return true;
+            }
 
             bool rising = numberOfPresses == 1;
             switch (buttonID)
@@ -847,37 +922,47 @@ namespace chompi
                 {
                     if(preset_mode == PresetMode::SAVE_SEL)
                     {
-
                         blink_startt = System::GetNow();
 
                         preset_mode = PresetMode::SAVING;
-                        DumpValuePresets(selected_slot);
-                        presets_->Save(fx_->getEngine(), selected_slot);
-                        engines_[fx_->getEngine()]->saveFileToSlot(static_cast<size_t>(selected_slot));
-                        engines_[fx_->getEngine()]->setSample(static_cast<size_t>(selected_slot - 1));
+                        DumpValuePresets(selected_slot, ss_engine, ss_bank);
+                        presets_->Save(ss_engine, ss_bank, selected_slot);
+                        engines_[ss_engine]->saveFileToSlot(static_cast<size_t>(selected_slot), ss_bank);
+                        if (ss_bank == sManager_->getActiveBank(ss_engine)) {
+                            if (ss_engine == fx_->getEngine()) {
+                                SetVoiceSlot(static_cast<size_t>(selected_slot - 1));
+                            }
+                            else {
+                                engines_[ss_engine]->setSample(static_cast<size_t>(selected_slot - 1));
+                            }
+                        }
                     }
                     else if(preset_mode == PresetMode::COPY_DEST)
                     {
-
                         blink_startt = System::GetNow();
 
                         preset_mode = PresetMode::COPYING;
-                        DumpValuePresets(selected_slot);
-                        presets_->Save(fx_->getEngine(), selected_slot);
-                        if (copy_src != selected_slot) {
-                            engines_[fx_->getEngine()]->copySlot(copy_src, selected_slot, cs_engine, 0);
+                        DumpValuePresets(selected_slot, ss_engine, ss_bank);
+                        presets_->Save(ss_engine, ss_bank, selected_slot);
+                        if (copy_src != selected_slot || cs_bank != ss_bank || cs_engine != ss_engine) {
+                            engines_[ss_engine]->copySlot(copy_src, selected_slot, cs_engine, ss_engine, cs_bank, ss_bank);
                         }
                     }
                     else if(preset_mode == PresetMode::ERASE_SEL)
                     {
-                        // if a voice is playing that slot, stop it
-
                         preset_mode = PresetMode::ERASING;
             
                         blink_startt = System::GetNow();
 
-                        engines_[fx_->getEngine()]->deleteSlot(static_cast<size_t>(selected_slot));
-                        engines_[fx_->getEngine()]->setSample(14);
+                        engines_[ss_engine]->deleteSlot(static_cast<size_t>(selected_slot), ss_bank);
+                        if (ss_bank == sManager_->getActiveBank(ss_engine) && engines_[ss_engine]->getVoiceSlot() == selected_slot) {
+                            if (ss_engine == fx_->getEngine()) {
+                                SetVoiceSlot(14);
+                            }
+                            else {
+                                engines_[ss_engine]->setSample(14);
+                            }
+                        }
                     }
                 }
                 return false;
@@ -898,12 +983,17 @@ namespace chompi
             }
             break;
 
-            case static_cast<uint16_t>(Hardware::SwId::KEY_16): // Jammi mode bank, fall through
-            case static_cast<uint16_t>(Hardware::SwId::KEY_17): // Cubbi mode bank
+            case static_cast<uint16_t>(Hardware::SwId::KEY_16): // Chromatic mode / bank
+            case static_cast<uint16_t>(Hardware::SwId::KEY_17): // Slice mode / bank
             {                
                 if(rising && !no_sd_card_)
                 {
-                    if(buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_16)) { // This will happen repeatedly (bad)
+                    size_t target_eng = (buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_16)) ? CHROMATIC : SLICE;
+                    if (fx_->getEngine() == target_eng) {
+                        uint8_t next_bank = (sManager_->getActiveBank(target_eng) + 1) % sampleManager::kMaxBanks;
+                        startBankSwitch(target_eng, next_bank);
+                    }
+                    else if(target_eng == CHROMATIC) {
                         fx_->setEngine(CHROMATIC);
                         saveState(1, state_->getState());
                         recallState(0, state_->getState(), false);
@@ -1019,6 +1109,8 @@ namespace chompi
                         break;
 
                     selected_slot = kSlotNone;
+                    ss_bank = kSlotNone;
+                    ss_engine = kSlotNone;
                 }
                 else if(!rising)
                     return false; // note off falls through
@@ -1040,8 +1132,10 @@ namespace chompi
 
                     copy_src = kSlotNone;
                     selected_slot = kSlotNone;
+                    ss_bank = kSlotNone;
+                    ss_engine = kSlotNone;
+                    cs_bank = kSlotNone;
                     cs_engine = kSlotNone;
-
                 }
                 else if(!rising)
                     return false; // note off falls through
@@ -1051,7 +1145,7 @@ namespace chompi
 
             case static_cast<uint16_t>(Hardware::SwId::KEY_25): // save
             {
-                if(rising && !no_sd_card_)
+                if(rising && engines_[0]->isValidSample(15) && !no_sd_card_)
                 {
                     if(preset_mode == PresetMode::NONE)
                         preset_mode = PresetMode::SAVE_SEL;
@@ -1061,6 +1155,8 @@ namespace chompi
                         break;
 
                     selected_slot = kSlotNone;
+                    ss_bank = kSlotNone;
+                    ss_engine = kSlotNone;
                 }                
                 else if(!rising)
                     return false; // note off falls through
@@ -1072,45 +1168,48 @@ namespace chompi
             default:
                 if (rising)
                 {
+                    size_t cur_eng = fx_->getEngine();
+                    uint8_t cur_bank = sManager_->getActiveBank(cur_eng);
                     size_t slot_req = KeyToSlot(buttonID);
-                    if(buttonID == 33 || buttonID == 34)
-                        slot_req = 16;
 
                     if(slot_req == kSlotNone)
                     {
                         // do nothing
                     }
-                    else if(slot_req == 16)
-                    {
-                        if (preset_mode == PresetMode::COPY_DEST && copy_src != 16)
-                        {
-                            selected_slot = slot_req;
-                        }
-                    }
-                    else if(preset_mode == PresetMode::COPY_SRC && engines_[fx_->getEngine()]->isValidSample(slot_req))
+                    else if(preset_mode == PresetMode::COPY_SRC && engines_[cur_eng]->isValidSample(slot_req))
                     {
                         copy_src = slot_req;
-                        cs_engine = fx_->getEngine();
+                        cs_bank = cur_bank;
+                        cs_engine = cur_eng;
                         preset_mode = PresetMode::COPY_DEST;
                     }
-                    else if(preset_mode == PresetMode::COPY_DEST)
+                    else if(preset_mode == PresetMode::COPY_DEST
+                            && (copy_src != slot_req || cur_bank != cs_bank || cur_eng != cs_engine))
                     {
                         selected_slot = slot_req;
+                        ss_bank = cur_bank;
+                        ss_engine = cur_eng;
                     }
-                    else if(preset_mode == PresetMode::NONE && engines_[fx_->getEngine()]->isValidSample(slot_req)
+                    else if(preset_mode == PresetMode::NONE && engines_[cur_eng]->isValidSample(slot_req)
                             && !no_sd_card_)
                     {
                         selected_slot = slot_req;
+                        ss_bank = cur_bank;
+                        ss_engine = cur_eng;
                         SetVoiceSlot(selected_slot - 1);
                     }
                     else if(preset_mode == PresetMode::ERASE_SEL && slot_req != 15 && 
-                            engines_[fx_->getEngine()]->isValidSample(slot_req))
+                            engines_[cur_eng]->isValidSample(slot_req))
                     {
                         selected_slot = slot_req;
+                        ss_bank = cur_bank;
+                        ss_engine = cur_eng;
                     }
                     else if(preset_mode == PresetMode::SAVE_SEL && slot_req != 15)
                     {
                         selected_slot = slot_req;
+                        ss_bank = cur_bank;
+                        ss_engine = cur_eng;
                     }
                 }
                 else if(buttonID < 29) // white keys, no play / pause
@@ -1131,7 +1230,11 @@ namespace chompi
 
             input_toggled_ = false;
 
+            ss_bank = sManager_->getActiveBank(fx_->getEngine());
+            ss_engine = fx_->getEngine();
             copy_src = kSlotNone;
+            cs_bank = kSlotNone;
+            cs_engine = kSlotNone;
             preset_mode = PresetMode::NONE;
         }
 
@@ -1140,7 +1243,9 @@ namespace chompi
         bool IsClosable()
         { 
             if(
-                System::GetNow() - blink_startt > 1000                              // animation done AND
+                !sManager_->isBankLoading(0) && !sManager_->isBankLoading(1)
+                && System::GetNow() >= bank_flash_end_time_
+                && System::GetNow() - blink_startt > 1000                              // animation done AND
                 && ((preset_mode == PresetMode::SAVING)    // (finished saving OR
                 || (preset_mode == PresetMode::COPYING)    // finished copying OR
                 || (preset_mode == PresetMode::ERASING)        // finished erasing OR
@@ -1190,6 +1295,7 @@ namespace chompi
             default_state.out_gain = enc_values[0][5];
             default_state.comp = final_comp;
             default_state.in_gain = enc_values[1][5];
+            default_state.bank = 0;
             default_state.sample_slot = 15;
             default_state.monitor_mode = fx_->getMonitorMode();
             default_state.pattern = 0;
@@ -1221,6 +1327,7 @@ namespace chompi
             myState.out_gain = enc_values[0][5];
             myState.comp = final_comp;
             myState.in_gain = enc_values[1][5];
+            myState.bank = sManager_->getActiveBank(eng);
             myState.sample_slot = engines_[eng]->getVoiceSlot();
             myState.monitor_mode = fx_->getMonitorMode();
             myState.pattern = arpSeq_->getPattern();
@@ -1273,8 +1380,14 @@ namespace chompi
         }
 
         void applyEngineParams(size_t eng, SavedState *state) {
+            if (state->bank != sManager_->getActiveBank(eng)) {
+                pending_slot_[eng] = static_cast<uint8_t>(state->sample_slot);
+                startBankSwitch(eng, static_cast<uint8_t>(state->bank));
+            }
             engines_[eng]->setGlobalPitchFree(state->enc_values[0][0]);
-            engines_[eng]->setSample(state->sample_slot - 1);
+            if (!engines_[eng]->isBankLoading()) {
+                engines_[eng]->setSample(state->sample_slot - 1);
+            }
             engines_[eng]->setAttack(state->enc_values[1][1]);
             engines_[eng]->setRelease(state->enc_values[1][2]);
             engines_[eng]->setStartPoint(state->enc_values[0][1]);
@@ -1294,6 +1407,44 @@ namespace chompi
             clock_manager_->setDiv(eng, state->clock_div);
         }
 
+        void startBankSwitch(size_t eng, uint8_t new_bank) {
+            arpSeq_->stopForBankSwitch(eng);
+            for (size_t i = 0; i < NUM_VOICES; ++i) {
+                float nn = engines_[eng]->chokeVoice(i);
+                if (nn != -99.f) {
+                    hw_->queueMidiNote(midi_channel[eng], static_cast<int>(nn + 60), 127, NoteOff);
+                }
+            }
+            engines_[eng]->setBankLoading(true);
+            sManager_->switchBank(eng, new_bank);
+            bank_flash_end_time_ = 0;
+        }
+
+        void finishBankSwitch(size_t eng) {
+            engines_[eng]->setBankLoading(false);
+            size_t first_slot = 14;
+            bool is_recall = (pending_slot_[eng] != kSlotNone);
+            if (is_recall && engines_[eng]->isValidSample(pending_slot_[eng])) {
+                first_slot = pending_slot_[eng] - 1;
+            }
+            else {
+                for (size_t s = 1; s <= MAX_SLOTS; ++s) {
+                    if (engines_[eng]->isValidSample(s)) {
+                        first_slot = s - 1;
+                        break;
+                    }
+                }
+            }
+            pending_slot_[eng] = kSlotNone;
+            if (is_recall || eng != fx_->getEngine()) {
+                engines_[eng]->setSample(first_slot);
+            }
+            else {
+                SetVoiceSlot(first_slot);
+            }
+            bank_flash_end_time_ = System::GetNow() + 400;
+        }
+
         void resetAfterRecording() {
             pan = .5f;
             reduce = 0.f;
@@ -1306,6 +1457,7 @@ namespace chompi
 
     private:
         clockManager *clock_manager_;
+        sampleManager *sManager_;
         BaseEngine **engines_;
         fxEngine *fx_;
         Hardware *hw_;
@@ -1353,8 +1505,13 @@ namespace chompi
         bool pitch_reset = false;
 
         uint8_t selected_slot = kSlotNone;
+        uint8_t ss_bank = kSlotNone;
+        uint8_t ss_engine = kSlotNone;
         uint8_t copy_src = kSlotNone;
+        uint8_t cs_bank = kSlotNone;
         uint8_t cs_engine = kSlotNone;
+        uint8_t pending_slot_[2] = {kSlotNone, kSlotNone};
+        uint32_t bank_flash_end_time_ = 0;
         bool switch_state;
 
         PresetMode preset_mode = PresetMode::NONE;

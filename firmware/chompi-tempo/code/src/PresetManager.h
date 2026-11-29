@@ -14,23 +14,25 @@ class PresetManager
     {
         updated = true;
 
-        // fill in defaults. probably a more efficient way to do this with memcpy
         for (size_t mode = 0; mode < kMaxModes; ++mode) {
-            for(size_t slot = 0; slot < kMaxSlots; slot++)
-            {
-                for(int control = 0; control < kMaxControls; control++)
+            for (size_t bank = 0; bank < kMaxBanks; ++bank) {
+                for(size_t slot = 0; slot < kMaxSlots; slot++)
                 {
-                    presetValues[mode][slot][control] = defaults[control];
+                    for(int control = 0; control < kMaxControls; control++)
+                    {
+                        presetValues[mode][bank][slot][control] = defaults[control];
+                    }
                 }
             }
         }
 
         for (size_t i = 0; i < kMaxControls; ++i) {
-            preset_defaults[i] = presetValues[0][0][i];
+            preset_defaults[i] = presetValues[0][0][0][i];
         }
     }
 
     static constexpr int kMaxModes = 2; // chromatic, slice
+    static constexpr int kMaxBanks = 5; // a, b, c, d, e
     static constexpr int kMaxSlots = 14; // 1, 2, 3, etc.
     static constexpr int kMaxControls = 11;
 
@@ -42,7 +44,7 @@ class PresetManager
         ERR_GENERIC,
     };
 
-    void StrAppend(char* buffer, char* append)
+    void StrAppend(char* buffer, const char* append)
     {
         size_t len = strlen(buffer);
         size_t app_len = strlen(append);
@@ -59,45 +61,41 @@ class PresetManager
         if(!updated)
             return Result::ERR_GENERIC;
 
+        if (size < 32)
+            return Result::ERR_BUFF_OVERFLOW;
+
         updated = false;
 
         std::fill_n(buffer, size, '\0');
         strcpy(buffer, "[");
-        char append[16];
+        char append[24];
         for (size_t mode = 0; mode < kMaxModes; ++mode) {
-
-            sprintf(append,"[");
-            StrAppend(buffer, append);    
-
-            for(int slot = 0; slot < kMaxSlots; slot++)
-            {
-                sprintf(append,"[");
-                StrAppend(buffer, append);
-
-                for(int ctrl = 0; ctrl < kMaxControls; ctrl++)
+            StrAppend(buffer, "[");
+            for (size_t bank = 0; bank < kMaxBanks; ++bank) {
+                StrAppend(buffer, "[");
+                for(int slot = 0; slot < kMaxSlots; slot++)
                 {
-                    sprintf(append,"%d,", int(presetValues[mode][slot][ctrl] * 1000));
-                    if (ctrl == 10) {
-                        sprintf(append,"%d", int(presetValues[mode][slot][ctrl] * 1000));
+                    StrAppend(buffer, "[");
+                    for(int ctrl = 0; ctrl < kMaxControls; ctrl++)
+                    {
+                        if (ctrl < kMaxControls - 1) {
+                            sprintf(append, "%d,", int(presetValues[mode][bank][slot][ctrl] * 1000));
+                        }
+                        else {
+                            sprintf(append, "%d", int(presetValues[mode][bank][slot][ctrl] * 1000));
+                        }
+                        if (strlen(buffer) + strlen(append) + 16 >= size) {
+                            return Result::ERR_BUFF_OVERFLOW;
+                        }
+                        StrAppend(buffer, append);
                     }
-                    StrAppend(buffer, append);
+                    StrAppend(buffer, slot < kMaxSlots - 1 ? "]," : "]");
                 }
-
-                sprintf(append,"],");
-                StrAppend(buffer, append);
+                StrAppend(buffer, bank < static_cast<size_t>(kMaxBanks - 1) ? "]," : "]");
             }
-
-            buffer[strlen(buffer) - 1] = '\0';
-            sprintf(append,"],");
-            if (mode == 1) {
-                sprintf(append,"]");
-            }
-            StrAppend(buffer, append);
-
+            StrAppend(buffer, mode < static_cast<size_t>(kMaxModes - 1) ? "]," : "]");
         }
-
-        strcpy(append, "]"),
-        StrAppend(buffer, append);
+        StrAppend(buffer, "]");
 
         return Result::OK;
     }
@@ -118,42 +116,83 @@ class PresetManager
             char*  value;
             size_t value_len;
 
-            /** Get module presets */
-            for (int mode = 0; mode < kMaxModes; ++mode)
+            if (JSON_Search(buffer, len, "[0][0][0][0]", strlen("[0][0][0][0]"), &value, &value_len) == JSONSuccess)
             {
-                for(int slot = 0; slot < kMaxSlots; slot++)
+                /** Get 4D [mode][bank][slot][ctrl] module presets */
+                for (int mode = 0; mode < kMaxModes; ++mode)
                 {
-                    for(int ctrl = 0; ctrl < kMaxControls; ctrl++)
+                    for (int bank = 0; bank < kMaxBanks; ++bank)
                     {
-                        /** and now check for the value */
-                        sprintf(query, "[%d][%d][%d]", mode, slot, ctrl);
-
-                        json_res = JSON_Search(buffer, len, query, strlen(query), &value, &value_len);
-
-                        if(json_res == JSONSuccess)
+                        for(int slot = 0; slot < kMaxSlots; slot++)
                         {
-                            char tmp[16];
-                            size_t n = value_len < sizeof(tmp)-1 ? value_len : sizeof(tmp)-1;
-                            memcpy(tmp, value, n);
-                            tmp[n] = '\0';
+                            for(int ctrl = 0; ctrl < kMaxControls; ctrl++)
+                            {
+                                sprintf(query, "[%d][%d][%d][%d]", mode, bank, slot, ctrl);
 
-                            float v;
+                                json_res = JSON_Search(buffer, len, query, strlen(query), &value, &value_len);
 
-                            if (ctrl == 0) {
-                                int iv = atoi(tmp);
-                                v = nextafterf(iv * 0.001f, -INFINITY);
+                                if(json_res == JSONSuccess)
+                                {
+                                    char tmp[16];
+                                    size_t n = value_len < sizeof(tmp)-1 ? value_len : sizeof(tmp)-1;
+                                    memcpy(tmp, value, n);
+                                    tmp[n] = '\0';
+
+                                    float v;
+
+                                    if (ctrl == 0) {
+                                        int iv = atoi(tmp);
+                                        v = nextafterf(iv * 0.001f, -INFINITY);
+                                    }
+                                    else {
+                                        v = .001f * atof(value);
+                                    }
+
+                                    presetValues[mode][bank][slot][ctrl] = v;
+                                }
                             }
-                            else {
-                                v = .001f * atof(value);
-                            }
-
-                            presetValues[mode][slot][ctrl] = v;
                         }
                     }
                 }
+                ret = Result::OK;
             }
+            else if (JSON_Search(buffer, len, "[0][0][0]", strlen("[0][0][0]"), &value, &value_len) == JSONSuccess)
+            {
+                /** Migrate legacy 3D [mode][slot][ctrl] presets into bank 0 */
+                for (int mode = 0; mode < kMaxModes; ++mode)
+                {
+                    for(int slot = 0; slot < kMaxSlots; slot++)
+                    {
+                        for(int ctrl = 0; ctrl < kMaxControls; ctrl++)
+                        {
+                            sprintf(query, "[%d][%d][%d]", mode, slot, ctrl);
 
-            ret = Result::OK;
+                            json_res = JSON_Search(buffer, len, query, strlen(query), &value, &value_len);
+
+                            if(json_res == JSONSuccess)
+                            {
+                                char tmp[16];
+                                size_t n = value_len < sizeof(tmp)-1 ? value_len : sizeof(tmp)-1;
+                                memcpy(tmp, value, n);
+                                tmp[n] = '\0';
+
+                                float v;
+
+                                if (ctrl == 0) {
+                                    int iv = atoi(tmp);
+                                    v = nextafterf(iv * 0.001f, -INFINITY);
+                                }
+                                else {
+                                    v = .001f * atof(value);
+                                }
+
+                                presetValues[mode][0][slot][ctrl] = v;
+                            }
+                        }
+                    }
+                }
+                ret = Result::OK;
+            }
         }
 
         WriteWholeFile(buffer, size);
@@ -162,36 +201,38 @@ class PresetManager
     }
 
     /** Returns the string value of a given key, or NULL */
-    float GetValue(size_t mode, size_t slot, size_t control)
+    float GetValue(size_t mode, size_t bank, size_t slot, size_t control)
     {
-        if(slot > kMaxSlots || control >= kMaxControls)
+        if(mode >= kMaxModes || bank >= kMaxBanks || slot >= kMaxSlots || control >= kMaxControls)
             return 0xff;
 
-        return presetValues[mode][slot][control];
+        return presetValues[mode][bank][slot][control];
     }
 
-    void SetValue(float value, size_t mode, size_t slot, size_t control)
+    void SetValue(float value, size_t mode, size_t bank, size_t slot, size_t control)
     {
+        if (slot == 0)
+            return;
         slot -= 1;
-        if(slot > kMaxSlots || control >= kMaxControls)
+        if(mode >= kMaxModes || bank >= kMaxBanks || slot >= kMaxSlots || control >= kMaxControls)
             return;
 
-        else
-        {
-            presetValues[mode][slot][control] = value;
-        }
+        presetValues[mode][bank][slot][control] = value;
     }
 
     float getDefault(size_t control) {
         return preset_defaults[control];
     }
 
-    void Save(size_t mode, size_t slot)
+    void Save(size_t mode, size_t bank, size_t slot)
     {
+        (void)mode;
+        (void)bank;
+        (void)slot;
         updated = true;
     }
 
-    float presetValues[kMaxModes][kMaxSlots][kMaxControls];
+    float presetValues[kMaxModes][kMaxBanks][kMaxSlots][kMaxControls];
 
     private:
     bool updated;

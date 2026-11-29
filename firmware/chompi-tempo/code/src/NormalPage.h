@@ -690,6 +690,9 @@ namespace chompi
 
             // keys
             default:
+                if (engines_[fx_->getEngine()]->isBankLoading()) {
+                    return false;
+                }
                 float transpose_nn = fx_->getEngine() == CHROMATIC ? static_cast<float>(key_map[buttonID] - 60) : 0.f;
                 bool is_chromatic_rest = (fx_->getEngine() == CHROMATIC && buttonID == 28 && arpSeq_->getLatch());
                 if (rising)

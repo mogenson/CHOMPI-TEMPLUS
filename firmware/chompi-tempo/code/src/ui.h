@@ -86,7 +86,7 @@ namespace chompi
             boot_page_.Init(hw_, sManager_);
             ui.OpenPage(boot_page_);
 
-            menu_page_.Init(fx, clock_manager_, hw_, arpSeq_, enc_rows, def_rows, knob_page,
+            menu_page_.Init(fx, clock_manager_, hw_, arpSeq_, sManager_, enc_rows, def_rows, knob_page,
                 presets_manager, pitch_shift_quant, stateSaver, engines, options);
 
             test_page_.Init(hw_);
@@ -256,7 +256,7 @@ namespace chompi
 
         FIL fptr_pre;
         char fname[16];
-        static const size_t kPreFileSize = 4096;
+        static const size_t kPreFileSize = 16384;
         char presets_file[kPreFileSize]; // too big? not big enough?
 
         void InitFromPresets()

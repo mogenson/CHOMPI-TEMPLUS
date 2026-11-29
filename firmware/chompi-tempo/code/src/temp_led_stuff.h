@@ -236,6 +236,13 @@ namespace chompi
     };
     static constexpr size_t kMaxNotesPerKey = sizeof(kSeqNoteColors) / sizeof(kSeqNoteColors[0]);
 
+    static constexpr float dark_orange[3]  = {.77f, .38f, .06f};
+    static constexpr float yellow_green[3] = {.706f, 1.f, 0.f};
+
+    static constexpr const float* kBankColors[5] = {
+        purple, orange, teal, dark_orange, yellow_green
+    };
+
     // ======== helper functions for color crossfading ========
     // TODO: condense this to one RGB thing with the daisy::Color rather than 3 calls
     float color_xfade(float start, float end, float idx)

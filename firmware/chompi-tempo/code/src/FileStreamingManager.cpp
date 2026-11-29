@@ -157,6 +157,7 @@ FileStreamingManager::Status FileStreamingManager::ProcessRequests()
             if (req.fil_) {
                 uint8_t* src_ptr = (uint8_t*)req.pcmMemory;
                 size_t remaining = req.size_in_bytes_;
+                FRESULT fresmw = FR_OK;
 
                 while (remaining > 0)
                 {
@@ -164,17 +165,59 @@ FileStreamingManager::Status FileStreamingManager::ProcessRequests()
                     memcpy(workspace_buffer, src_ptr, chunk);
 
                     UINT bw = 0;
-                    FRESULT fres = f_write(req.fil_, workspace_buffer, chunk, &bw);
-                    if (fres != FR_OK || bw != chunk)
+                    fresmw = f_write(req.fil_, workspace_buffer, chunk, &bw);
+                    if (fresmw != FR_OK || bw != chunk) {
+                        fresmw = FR_DISK_ERR;
                         break;
+                    }
 
                     src_ptr += chunk;
                     remaining -= chunk;
                 }
                 f_sync(req.fil_);
+                retval = fresmw == FR_OK ? Status::WRITE_SUCCESS : Status::ERR_WRITE;
             }
         }
-        break;;
+        break;
+        case FileRequest::Type::SD_COPY:
+        {
+            if (req.fil_ && req.dst_fil_ && req.src_fname_ && req.fname_) {
+                FRESULT fr_src = f_open(req.fil_, req.src_fname_, FA_READ);
+                if (fr_src != FR_OK) {
+                    retval = Status::ERR_READ;
+                    break;
+                }
+                FRESULT fr_dst = f_open(req.dst_fil_, req.fname_, (FA_CREATE_ALWAYS | FA_WRITE));
+                if (fr_dst != FR_OK) {
+                    f_close(req.fil_);
+                    retval = Status::ERR_WRITE;
+                    break;
+                }
+                bool copy_ok = true;
+                while (true) {
+                    UINT br = 0;
+                    FRESULT fr_r = f_read(req.fil_, workspace_buffer, sizeof(workspace_buffer), &br);
+                    if (fr_r != FR_OK) {
+                        copy_ok = false;
+                        break;
+                    }
+                    if (br == 0) {
+                        break;
+                    }
+                    UINT bw = 0;
+                    FRESULT fr_w = f_write(req.dst_fil_, workspace_buffer, br, &bw);
+                    if (fr_w != FR_OK || bw != br) {
+                        copy_ok = false;
+                        break;
+                    }
+                }
+                f_sync(req.dst_fil_);
+                f_close(req.fil_);
+                f_close(req.dst_fil_);
+                retval = copy_ok ? Status::WRITE_SUCCESS : Status::ERR_WRITE;
+            }
+        }
+        break;
         case FileRequest::Type::CLOSE:
             if (req.fil_)
             {

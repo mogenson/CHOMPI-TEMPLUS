@@ -572,6 +572,30 @@ class ArpeggiatorSequencer {
         return sustainMode_[e];
     }
 
+    void stopForBankSwitch(size_t eng) {
+        if (eng >= kNumEngines) {
+            return;
+        }
+        bool was_playing = play_[eng] || sustainMode_[eng];
+        play_[eng] = false;
+        if (sustainMode_[eng]) {
+            stopEngineVoices(eng);
+            sustainMode_[eng] = false;
+        }
+        else {
+            stopVoice(eng);
+        }
+        purgeRemovedNotes(eng);
+        clock_edge_[eng] = false;
+        deferring_trig_[eng] = false;
+        just_swapped_sequence_[eng] = false;
+        just_changed_pattern_[eng] = false;
+        skip_next_note_[eng] = false;
+        if (was_playing && !play_[0] && !play_[1] && clock_manager_->getClockMode() == FREE && transport_out_) {
+            hw_->queueMidiTransport(midi_out_channel_[eng], false);
+        }
+    }
+
     void stopVoice(size_t eng) {
         if (eng == 2) {
             for (size_t i = 0; i < kNumEngines; ++i) {

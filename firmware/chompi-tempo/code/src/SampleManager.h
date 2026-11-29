@@ -8,6 +8,8 @@
 
 class sampleManager {
     public:
+    static constexpr size_t kMaxBanks = 5;
+
     sampleManager() {}
     ~sampleManager() {}
 
@@ -20,16 +22,30 @@ class sampleManager {
 
         sdram_write_ptr_ = sdram_buff_end_; //Preset samples go at the end of buffer
 
+        active_bank_[0] = 0;
+        active_bank_[1] = 0;
+        bank_loading_[0] = false;
+        bank_loading_[1] = false;
+
         for (size_t eng = 0; eng < 2; ++eng) {
-            for (size_t i = 0; i < MAX_SLOTS; ++i) {
-                loadedSamples[eng][i].start = nullptr;
-                loadedSamples[eng][i].numSamples = 0;
-                loadedSamples[eng][i].name.clear();
-                loadedSamples[eng][i].fullPath.clear();
-                loadedSamples[eng][i].sampleRate = 0;
-                loadedSamples[eng][i].status = SampleStatus::EMPTY;
+            for (size_t bank = 0; bank < kMaxBanks; ++bank) {
+                for (size_t i = 0; i < MAX_SLOTS; ++i) {
+                    loadedSamples[eng][bank][i].start = nullptr;
+                    loadedSamples[eng][bank][i].numSamples = 0;
+                    loadedSamples[eng][bank][i].name.clear();
+                    loadedSamples[eng][bank][i].fullPath.clear();
+                    loadedSamples[eng][bank][i].sampleRate = 0;
+                    loadedSamples[eng][bank][i].status = SampleStatus::EMPTY;
+                }
             }
         }
+
+        bufferSample.start = nullptr;
+        bufferSample.numSamples = 0;
+        bufferSample.name.clear();
+        bufferSample.fullPath.clear();
+        bufferSample.sampleRate = 0;
+        bufferSample.status = SampleStatus::EMPTY;
 
         file_manager_ = fm;
         file_manager_->Init(sr);
@@ -37,7 +53,16 @@ class sampleManager {
         loadFileInfo();
         bufferFilled = false;
     }
-    
+
+    static char bankChar(size_t bank) {
+        return static_cast<char>('a' + (bank < kMaxBanks ? bank : 0));
+    }
+
+    void* slotAddr(size_t engine, size_t slot_idx) const {
+        size_t global_slot = engine * MAX_SLOTS + slot_idx;
+        return static_cast<uint8_t*>(sdram_buff_end_) + global_slot * 1920000;
+    }
+
     void loadFileInfo() {
         DIR dir;
         FILINFO fno;
@@ -50,13 +75,17 @@ class sampleManager {
                 if (res != FR_OK || fno.fname[0] == 0) {
                     break;
                 }
-                if (strstr(fno.fname, "chroma_a") == fno.fname && strstr(fno.fname, ".wav") && fno.fname[0] != '.') {
-                    const char* numberPart = fno.fname + strlen("chroma_a");
-                    int slotNum = atoi(numberPart);
-                    if (slotNum >= 1 && slotNum <= 14) {
-                        loadedSamples[0][slotNum - 1].name = fno.fname;
-                        loadedSamples[0][slotNum - 1].fullPath = "Chromatic/" + loadedSamples[0][slotNum - 1].name;
-                        loadedSamples[0][slotNum - 1].status = SampleStatus::LOADING;
+                if (strstr(fno.fname, "chroma_") == fno.fname && strstr(fno.fname, ".wav") && fno.fname[0] != '.') {
+                    char bc = fno.fname[strlen("chroma_")];
+                    if (bc >= 'a' && bc <= 'e') {
+                        size_t bank = static_cast<size_t>(bc - 'a');
+                        const char* numberPart = fno.fname + strlen("chroma_") + 1;
+                        int slotNum = atoi(numberPart);
+                        if (slotNum >= 1 && slotNum <= MAX_SLOTS) {
+                            loadedSamples[0][bank][slotNum - 1].name = fno.fname;
+                            loadedSamples[0][bank][slotNum - 1].fullPath = "Chromatic/" + loadedSamples[0][bank][slotNum - 1].name;
+                            loadedSamples[0][bank][slotNum - 1].status = (bank == 0) ? SampleStatus::LOADING : SampleStatus::UNLOADED;
+                        }
                     }
                 }
             }
@@ -70,13 +99,17 @@ class sampleManager {
                 if (res != FR_OK || fno.fname[0] == 0) {
                     break;
                 }
-                if (strstr(fno.fname, "slice_a") == fno.fname && strstr(fno.fname, ".wav") && fno.fname[0] != '.') {
-                    const char* numberPart = fno.fname + strlen("slice_a");
-                    int slotNum = atoi(numberPart);
-                    if (slotNum >= 1 && slotNum <= 14) {
-                        loadedSamples[1][slotNum - 1].name = fno.fname;
-                        loadedSamples[1][slotNum - 1].fullPath = "Slice/" + loadedSamples[1][slotNum - 1].name;
-                        loadedSamples[1][slotNum - 1].status = SampleStatus::LOADING;
+                if (strstr(fno.fname, "slice_") == fno.fname && strstr(fno.fname, ".wav") && fno.fname[0] != '.') {
+                    char bc = fno.fname[strlen("slice_")];
+                    if (bc >= 'a' && bc <= 'e') {
+                        size_t bank = static_cast<size_t>(bc - 'a');
+                        const char* numberPart = fno.fname + strlen("slice_") + 1;
+                        int slotNum = atoi(numberPart);
+                        if (slotNum >= 1 && slotNum <= MAX_SLOTS) {
+                            loadedSamples[1][bank][slotNum - 1].name = fno.fname;
+                            loadedSamples[1][bank][slotNum - 1].fullPath = "Slice/" + loadedSamples[1][bank][slotNum - 1].name;
+                            loadedSamples[1][bank][slotNum - 1].status = (bank == 0) ? SampleStatus::LOADING : SampleStatus::UNLOADED;
+                        }
                     }
                 }
             }
@@ -91,114 +124,241 @@ class sampleManager {
                     break;
                 }
                 if (strcmp(fno.fname, "buffer.wav") == 0) {
-                        loadedSamples[0][14].name = fno.fname;
-                        loadedSamples[0][14].fullPath = "Buffer/" + loadedSamples[0][14].name;
-                        loadedSamples[0][14].status = SampleStatus::LOADING;
+                    bufferSample.name = fno.fname;
+                    bufferSample.fullPath = "Buffer/" + bufferSample.name;
+                    bufferSample.status = SampleStatus::LOADING;
                 }
             }
             f_closedir(&dir);
         }
     }
 
+    void queueBankLoad(size_t engine, size_t bank) {
+        for (size_t i = 0; i < MAX_SLOTS; ++i) {
+            SampleInfo& info = loadedSamples[engine][bank][i];
+            if (!info.name.empty()) {
+                info.status = SampleStatus::LOADING;
+                info.numSamples = 0;
+                info.start = slotAddr(engine, i);
+
+                FileRequest openReq(FileRequest::Type::OPEN, &testFile, info.fullPath.c_str(), 0, nullptr, nullptr, nullptr);
+                file_manager_->request_fifo.PushBack(openReq);
+
+                FileRequest parseReq(FileRequest::Type::PARSE_HEADER, &testFile, nullptr, 0, nullptr, nullptr, &info);
+                file_manager_->request_fifo.PushBack(parseReq);
+
+                FileRequest readReq(FileRequest::Type::MASS_READ_INT16, &testFile, nullptr, 0, nullptr, info.start, &info);
+                file_manager_->request_fifo.PushBack(readReq);
+
+                FileRequest closeReq(FileRequest::Type::CLOSE, &testFile, nullptr, 0, nullptr, nullptr, nullptr);
+                file_manager_->request_fifo.PushBack(closeReq);
+            }
+            else {
+                info.status = SampleStatus::EMPTY;
+                info.numSamples = 0;
+                info.start = nullptr;
+            }
+        }
+    }
+
     void loadFileData() {
-        for (size_t i = 0; i < MAX_SLOTS; ++i) {
+        queueBankLoad(0, active_bank_[0]);
+        queueBankLoad(1, active_bank_[1]);
 
-            if (!loadedSamples[0][i].name.empty()) {                
-
-                FileRequest openReq(FileRequest::Type::OPEN, &testFile, loadedSamples[0][i].fullPath.c_str(), 0, nullptr, nullptr, nullptr);
-                file_manager_->request_fifo.PushBack(openReq);
-
-                FileRequest parseReq(FileRequest::Type::PARSE_HEADER, &testFile, nullptr, 0, nullptr, nullptr, &loadedSamples[0][i]);
-                file_manager_->request_fifo.PushBack(parseReq);
-
-                FileRequest readReq(FileRequest::Type::MASS_READ_INT16, &testFile, nullptr, 0, nullptr, sdram_write_ptr_, &loadedSamples[0][i]);
-                file_manager_->request_fifo.PushBack(readReq);
-
-                loadedSamples[0][i].start = sdram_write_ptr_;
-                sdram_write_ptr_ = static_cast<uint8_t*>(sdram_write_ptr_) + 1920000;
-            }
-        }
-
-        for (size_t i = 0; i < MAX_SLOTS; ++i) {
-
-            if (!loadedSamples[1][i].name.empty()) {
-
-                FileRequest openReq(FileRequest::Type::OPEN, &testFile, loadedSamples[1][i].fullPath.c_str(), 0, nullptr, nullptr, nullptr);
-                file_manager_->request_fifo.PushBack(openReq);
-
-                FileRequest parseReq(FileRequest::Type::PARSE_HEADER, &testFile, nullptr, 0, nullptr, nullptr, &loadedSamples[1][i]);
-                file_manager_->request_fifo.PushBack(parseReq);
-
-                FileRequest readReq(FileRequest::Type::MASS_READ_INT16, &testFile, nullptr, 0, nullptr, sdram_write_ptr_, &loadedSamples[1][i]);
-                file_manager_->request_fifo.PushBack(readReq);
-
-                loadedSamples[1][i].start = sdram_write_ptr_;
-                sdram_write_ptr_ = static_cast<uint8_t*>(sdram_write_ptr_) + 1920000;
-            }
-        }
-
-        if (!loadedSamples[0][14].name.empty()) {
-
-            FileRequest openReq(FileRequest::Type::OPEN, &testFile, loadedSamples[0][14].fullPath.c_str(), 0, nullptr, nullptr, nullptr);
+        if (!bufferSample.name.empty()) {
+            FileRequest openReq(FileRequest::Type::OPEN, &testFile, bufferSample.fullPath.c_str(), 0, nullptr, nullptr, nullptr);
             file_manager_->request_fifo.PushBack(openReq);
 
-            FileRequest parseReq(FileRequest::Type::PARSE_HEADER, &testFile, nullptr, 0, nullptr, nullptr, &loadedSamples[0][14]);
+            FileRequest parseReq(FileRequest::Type::PARSE_HEADER, &testFile, nullptr, 0, nullptr, nullptr, &bufferSample);
             file_manager_->request_fifo.PushBack(parseReq);
 
-            FileRequest readReq(FileRequest::Type::MASS_READ_INT16, &testFile, nullptr, 0, nullptr, sdram_buff_ptr_, &loadedSamples[0][14]);
+            FileRequest readReq(FileRequest::Type::MASS_READ_INT16, &testFile, nullptr, 0, nullptr, sdram_buff_ptr_, &bufferSample);
             file_manager_->request_fifo.PushBack(readReq);
 
-            bufferFilled = true;
-            loadedSamples[0][14].start = sdram_buff_ptr_;
-        }
+            FileRequest closeReq(FileRequest::Type::CLOSE, &testFile, nullptr, 0, nullptr, nullptr, nullptr);
+            file_manager_->request_fifo.PushBack(closeReq);
 
+            bufferFilled = true;
+            bufferSample.start = sdram_buff_ptr_;
+        }
+    }
+
+    void switchBank(size_t engine, uint8_t bank) {
+        if (engine >= 2 || bank >= kMaxBanks) {
+            return;
+        }
+        uint8_t old_bank = active_bank_[engine];
+        if (old_bank != bank) {
+            for (size_t i = 0; i < MAX_SLOTS; ++i) {
+                SampleInfo& info = loadedSamples[engine][old_bank][i];
+                if (info.status == SampleStatus::LOADED || info.status == SampleStatus::LOADING) {
+                    info.status = SampleStatus::UNLOADED;
+                    info.start = nullptr;
+                }
+            }
+        }
+        active_bank_[engine] = bank;
+        bank_loading_[engine] = true;
+        queueBankLoad(engine, bank);
+    }
+
+    uint8_t getActiveBank(size_t engine) const {
+        return engine < 2 ? active_bank_[engine] : 0;
+    }
+
+    bool isBankLoading(size_t engine) const {
+        return engine < 2 ? bank_loading_[engine] : false;
+    }
+
+    bool checkBankLoaded(size_t engine) {
+        if (engine >= 2) {
+            return true;
+        }
+        uint8_t bank = active_bank_[engine];
+        for (size_t i = 0; i < MAX_SLOTS; ++i) {
+            if (loadedSamples[engine][bank][i].status == SampleStatus::LOADING) {
+                return false;
+            }
+        }
+        bank_loading_[engine] = false;
+        return true;
     }
 
     bool checkLoaded() {
-        for (size_t i = 0; i < MAX_SLOTS; ++i) {
-            for (size_t j = 0; j < 2; ++j) {
-                if (loadedSamples[j][i].status == SampleStatus::LOADING) {
+        for (size_t eng = 0; eng < 2; ++eng) {
+            uint8_t bank = active_bank_[eng];
+            for (size_t i = 0; i < MAX_SLOTS; ++i) {
+                if (loadedSamples[eng][bank][i].status == SampleStatus::LOADING) {
                     return false;
                 }
             }
         }
-        if (loadedSamples[0][14].status == SampleStatus::LOADING) {
+        if (bufferSample.status == SampleStatus::LOADING) {
             return false;
         }
         return true;
     }
 
     void saveSlot(size_t slot, size_t engine) {
-        WriteFileToCard(15, slot, engine, engine);
-        copyRamToRam(15, slot, engine);
-        validateSlot(15, slot, engine, engine);
+        saveSlot(slot, engine, active_bank_[engine]);
+    }
+
+    void saveSlot(size_t slot, size_t engine, size_t dst_bank) {
+        if (engine >= 2 || dst_bank >= kMaxBanks || slot < 1 || slot > MAX_SLOTS) {
+            return;
+        }
+        WriteFileToCard(15, slot, engine, engine, 0, dst_bank);
+        SampleInfo& dstInfo = loadedSamples[engine][dst_bank][slot - 1];
+        dstInfo.numSamples = bufferSample.numSamples;
+        if (engine == 0) {
+            dstInfo.name = std::string("chroma_") + bankChar(dst_bank) + std::to_string(slot) + ".wav";
+            dstInfo.fullPath = "Chromatic/" + dstInfo.name;
+        }
+        else {
+            dstInfo.name = std::string("slice_") + bankChar(dst_bank) + std::to_string(slot) + ".wav";
+            dstInfo.fullPath = "Slice/" + dstInfo.name;
+        }
+        if (dst_bank == active_bank_[engine]) {
+            copyRamToRam(15, slot, engine, engine, dst_bank);
+            dstInfo.start = slotAddr(engine, slot - 1);
+            dstInfo.status = SampleStatus::LOADED;
+        }
+        else {
+            dstInfo.start = nullptr;
+            dstInfo.status = SampleStatus::UNLOADED;
+        }
     }
 
     void deleteSlot(size_t slot, size_t engine) {
-        if (engine == 0) {
-            delBuffer = "Chromatic/" + loadedSamples[0][slot - 1].name;
-            FileRequest delReq(FileRequest::Type::UNLINK, nullptr, delBuffer.c_str(), 0, nullptr, nullptr, nullptr);
-            file_manager_->request_fifo.PushBack(delReq);
+        deleteSlot(slot, engine, active_bank_[engine]);
+    }
+
+    void deleteSlot(size_t slot, size_t engine, size_t bank) {
+        if (engine >= 2 || bank >= kMaxBanks || slot < 1 || slot > MAX_SLOTS) {
+            return;
+        }
+        SampleInfo& info = loadedSamples[engine][bank][slot - 1];
+        if (!info.fullPath.empty()) {
+            delBuffer = info.fullPath;
+        }
+        else if (engine == 0) {
+            delBuffer = std::string("Chromatic/chroma_") + bankChar(bank) + std::to_string(slot) + ".wav";
         }
         else {
-            delBuffer = "Slice/" + loadedSamples[1][slot - 1].name;
-            FileRequest delReq(FileRequest::Type::UNLINK, nullptr, delBuffer.c_str(), 0, nullptr, nullptr, nullptr);
-            file_manager_->request_fifo.PushBack(delReq);
+            delBuffer = std::string("Slice/slice_") + bankChar(bank) + std::to_string(slot) + ".wav";
         }
-        invalidateSlot(slot, engine);
+        FileRequest delReq(FileRequest::Type::UNLINK, nullptr, delBuffer.c_str(), 0, nullptr, nullptr, nullptr);
+        file_manager_->request_fifo.PushBack(delReq);
+        invalidateSlot(slot, engine, bank);
     }
 
     void copySlot(size_t src, size_t dst, size_t src_engine, size_t dst_engine) {
-        WriteFileToCard(src, dst, src_engine, dst_engine);
-        copyRamToRam(src, dst, src_engine);
-        validateSlot(src, dst, src_engine, dst_engine);
+        copySlot(src, dst, src_engine, dst_engine, active_bank_[src_engine], active_bank_[dst_engine]);
+    }
+
+    void copySlot(size_t src, size_t dst, size_t src_engine, size_t dst_engine, size_t src_bank, size_t dst_bank) {
+        if (src_engine >= 2 || dst_engine >= 2 || src_bank >= kMaxBanks || dst_bank >= kMaxBanks ||
+            dst < 1 || dst > MAX_SLOTS || (src != 15 && (src < 1 || src > MAX_SLOTS))) {
+            return;
+        }
+        SampleInfo& dstInfo = loadedSamples[dst_engine][dst_bank][dst - 1];
+        if (dst_engine == 0) {
+            dstInfo.name = std::string("chroma_") + bankChar(dst_bank) + std::to_string(dst) + ".wav";
+            dstInfo.fullPath = "Chromatic/" + dstInfo.name;
+        }
+        else {
+            dstInfo.name = std::string("slice_") + bankChar(dst_bank) + std::to_string(dst) + ".wav";
+            dstInfo.fullPath = "Slice/" + dstInfo.name;
+        }
+
+        if (src == 15 || src_bank == active_bank_[src_engine]) {
+            WriteFileToCard(src, dst, src_engine, dst_engine, src_bank, dst_bank);
+            dstInfo.numSamples = (src == 15) ? bufferSample.numSamples : loadedSamples[src_engine][src_bank][src - 1].numSamples;
+            if (dst_bank == active_bank_[dst_engine]) {
+                copyRamToRam(src, dst, src_engine, dst_engine, dst_bank);
+                dstInfo.start = slotAddr(dst_engine, dst - 1);
+                dstInfo.status = SampleStatus::LOADED;
+            }
+            else {
+                dstInfo.start = nullptr;
+                dstInfo.status = SampleStatus::UNLOADED;
+            }
+        }
+        else {
+            SampleInfo& srcInfo = loadedSamples[src_engine][src_bank][src - 1];
+            dstInfo.numSamples = srcInfo.numSamples;
+            FileRequest copyReq(FileRequest::Type::SD_COPY, &copySrcFile, dstInfo.fullPath.c_str(), 0, nullptr, nullptr, nullptr, srcInfo.fullPath.c_str(), &copyDstFile);
+            file_manager_->request_fifo.PushBack(copyReq);
+
+            if (dst_bank == active_bank_[dst_engine]) {
+                dstInfo.start = slotAddr(dst_engine, dst - 1);
+                dstInfo.status = SampleStatus::LOADING;
+
+                FileRequest openReq(FileRequest::Type::OPEN, &testFile, dstInfo.fullPath.c_str(), 0, nullptr, nullptr, nullptr);
+                file_manager_->request_fifo.PushBack(openReq);
+
+                FileRequest parseReq(FileRequest::Type::PARSE_HEADER, &testFile, nullptr, 0, nullptr, nullptr, &dstInfo);
+                file_manager_->request_fifo.PushBack(parseReq);
+
+                FileRequest readReq(FileRequest::Type::MASS_READ_INT16, &testFile, nullptr, 0, nullptr, dstInfo.start, &dstInfo);
+                file_manager_->request_fifo.PushBack(readReq);
+
+                FileRequest closeReq(FileRequest::Type::CLOSE, &testFile, nullptr, 0, nullptr, nullptr, nullptr);
+                file_manager_->request_fifo.PushBack(closeReq);
+            }
+            else {
+                dstInfo.start = nullptr;
+                dstInfo.status = SampleStatus::UNLOADED;
+            }
+        }
     }
 
     uint8_t getNumSamples() {
         size_t slots = 0;
         for (size_t i = 0; i < 2; ++i) {
-            for (size_t j = 0; j < 14; ++j) {
-                if (loadedSamples[i][j].status == SampleStatus::LOADING) {
+            uint8_t bank = active_bank_[i];
+            for (size_t j = 0; j < MAX_SLOTS; ++j) {
+                if (loadedSamples[i][bank][j].status == SampleStatus::LOADING) {
                     ++slots;
                 }
             }
@@ -207,31 +367,58 @@ class sampleManager {
     }
 
     SampleStatus checkSlotForLEDS(uint8_t slot) {
-        return loadedSamples[0][slot].status;
+        if (slot == 14) {
+            return bufferSample.status;
+        }
+        return loadedSamples[0][active_bank_[0]][slot].status;
+    }
+
+    SampleStatus getSlotStatus(size_t slot_idx, size_t engine, size_t bank) const {
+        if (slot_idx == 14) {
+            return bufferSample.status;
+        }
+        if (engine >= 2 || bank >= kMaxBanks || slot_idx >= MAX_SLOTS) {
+            return SampleStatus::EMPTY;
+        }
+        return loadedSamples[engine][bank][slot_idx].status;
     }
 
     bool isValidSample(size_t slot, size_t engine) {
         if (slot == 15) {
             return bufferFilled;
         }
-        return loadedSamples[engine][slot - 1].numSamples > 0;
+        return isValidSampleInBank(slot, engine, active_bank_[engine]);
+    }
+
+    bool isValidSampleInBank(size_t slot, size_t engine, size_t bank) const {
+        if (slot == 15) {
+            return bufferFilled;
+        }
+        if (engine >= 2 || bank >= kMaxBanks || slot < 1 || slot > MAX_SLOTS) {
+            return false;
+        }
+        const SampleInfo& info = loadedSamples[engine][bank][slot - 1];
+        if (bank == active_bank_[engine]) {
+            return info.numSamples > 0 && info.status == SampleStatus::LOADED;
+        }
+        return !info.name.empty() && info.status != SampleStatus::EMPTY && info.status != SampleStatus::FAILED;
     }
 
     void *getNextSample(size_t slot, size_t engine) {
         if (slot == 14) {
-            return loadedSamples[0][14].start;
+            return bufferSample.start;
         }
         else {
-            return loadedSamples[engine][slot].start;
+            return loadedSamples[engine][active_bank_[engine]][slot].start;
         }
     }
 
     size_t getNextSampleSize(size_t slot, size_t engine) {
         if (slot == 14) {
-            return loadedSamples[0][14].numSamples / 4;
+            return bufferSample.numSamples / 4;
         }
         else {
-            return loadedSamples[engine][slot].numSamples / 4; //Stereo sample frame size
+            return loadedSamples[engine][active_bank_[engine]][slot].numSamples / 4; //Stereo sample frame size
         }
     }
 
@@ -246,8 +433,10 @@ class sampleManager {
 
         size_t buffSize = (end - start) * 2; // Number of stereo frames
 
-        loadedSamples[0][14].numSamples = buffSize;
-        
+        bufferSample.numSamples = buffSize;
+        bufferSample.start = sdram_buff_ptr_;
+        bufferSample.status = SampleStatus::LOADED;
+
         bufferFilled = true;
     }
 
@@ -265,24 +454,25 @@ class sampleManager {
         return true;
     }
 
-    void WriteFileToCard(size_t src, size_t dst, size_t src_engine, size_t dst_engine) {
+    void WriteFileToCard(size_t src, size_t dst, size_t src_engine, size_t dst_engine, size_t src_bank, size_t dst_bank) {
 
         if (dst_engine == 0) {
-            writeBuffer = "Chromatic/chroma_a" + std::to_string(dst) + ".wav";
+            writeBuffer = std::string("Chromatic/chroma_") + bankChar(dst_bank) + std::to_string(dst) + ".wav";
         }
         else {
-            writeBuffer = "Slice/slice_a" + std::to_string(dst) + ".wav";
+            writeBuffer = std::string("Slice/slice_") + bankChar(dst_bank) + std::to_string(dst) + ".wav";
         }
 
         FileRequest openReq(FileRequest::Type::OPEN_NEW, &writeFile, writeBuffer.c_str(), 0, nullptr, nullptr, nullptr);
         file_manager_->request_fifo.PushBack(openReq);
 
         if (src == 15) {
-            FileRequest writeReq(FileRequest::Type::MASS_WRITE, &writeFile, nullptr, loadedSamples[0][14].numSamples, nullptr, loadedSamples[0][14].start, &loadedSamples[0][14]);
+            FileRequest writeReq(FileRequest::Type::MASS_WRITE, &writeFile, nullptr, bufferSample.numSamples, nullptr, bufferSample.start, &bufferSample);
             file_manager_->request_fifo.PushBack(writeReq);
         }
         else {
-            FileRequest writeReq(FileRequest::Type::MASS_WRITE, &writeFile, nullptr, loadedSamples[src_engine][src - 1].numSamples, nullptr, loadedSamples[src_engine][src - 1].start, &loadedSamples[src_engine][src - 1]);
+            SampleInfo& srcInfo = loadedSamples[src_engine][src_bank][src - 1];
+            FileRequest writeReq(FileRequest::Type::MASS_WRITE, &writeFile, nullptr, srcInfo.numSamples, nullptr, srcInfo.start, &srcInfo);
             file_manager_->request_fifo.PushBack(writeReq);
         }
 
@@ -309,38 +499,27 @@ class sampleManager {
         }
     }
 
-    SampleInfo loadedSamples[2][15];
+    SampleInfo loadedSamples[2][kMaxBanks][MAX_SLOTS];
+    SampleInfo bufferSample;
 
     private:
 
-    void validateSlot(size_t src, size_t dst, size_t src_engine, size_t dst_engine) {
-        if (src == 15) {
-            loadedSamples[dst_engine][dst - 1].numSamples = loadedSamples[0][14].numSamples;
-        }
-        else {
-            loadedSamples[dst_engine][dst - 1].numSamples = loadedSamples[src_engine][src - 1].numSamples;
-        }
-        loadedSamples[dst_engine][dst - 1].start = sdram_write_ptr_;
-        if (dst_engine == 0) {
-            loadedSamples[0][dst - 1].name = "chroma_a" + std::to_string(dst) + ".wav";
-        }
-        else {
-            loadedSamples[1][dst - 1].name = "slice_a" + std::to_string(dst) + ".wav";
-        }
+    void invalidateSlot(uint8_t slot, size_t engine, size_t bank) {
+        loadedSamples[engine][bank][slot - 1].start = nullptr;
+        loadedSamples[engine][bank][slot - 1].numSamples = 0;
+        loadedSamples[engine][bank][slot - 1].name.clear();
+        loadedSamples[engine][bank][slot - 1].fullPath.clear();
+        loadedSamples[engine][bank][slot - 1].status = SampleStatus::EMPTY;
     }
 
-    void invalidateSlot(uint8_t slot, size_t engine) {
-        loadedSamples[engine][slot - 1].start = nullptr;
-        loadedSamples[engine][slot - 1].numSamples = 0;
-    }
-
-    void copyRamToRam(size_t src, size_t dst, size_t engine) {
-        sdram_write_ptr_ = static_cast<uint8_t*>(sdram_buff_end_) + 1920000 * (dst - 1);
+    void copyRamToRam(size_t src, size_t dst, size_t src_engine, size_t dst_engine, size_t dst_bank) {
+        void* dst_ptr = slotAddr(dst_engine, dst - 1);
         if (src == 15) {
-            memcpy(sdram_write_ptr_, loadedSamples[0][14].start, loadedSamples[0][14].numSamples * sizeof(int16_t) * 2);
+            memcpy(dst_ptr, bufferSample.start, bufferSample.numSamples);
         }
         else {
-            memcpy(sdram_write_ptr_, loadedSamples[engine][src - 1].start, loadedSamples[engine][src - 1].numSamples * sizeof(int16_t) * 2);
+            size_t src_bank = active_bank_[src_engine];
+            memcpy(dst_ptr, loadedSamples[src_engine][src_bank][src - 1].start, loadedSamples[src_engine][src_bank][src - 1].numSamples);
         }
     }
 
@@ -355,13 +534,17 @@ class sampleManager {
     void *sdram_buff_end_;
     bool bufferFilled;
 
+    uint8_t active_bank_[2];
+    bool bank_loading_[2];
+
     FileStreamingManager *file_manager_;
     float sample_size;
     FIL testFile;
     FIL writeFile;
+    FIL copySrcFile;
+    FIL copyDstFile;
 
 };
-
 class samplePlayer {
     public:
 
