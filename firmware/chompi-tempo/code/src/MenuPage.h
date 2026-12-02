@@ -434,11 +434,16 @@ namespace chompi
             }
 
             StateSaver::State st = state_->getState();
+            bool dual_led = state_->isDualState() && !copy_blinking;
+            StateSaver::State sec_state = state_->getSecondaryState();
             // FX pre / post looper
             if (st == StateSaver::State::A) {
                 SetSmtLedFloat(5, yellow[0], yellow[1], yellow[2]);
                 if (copy_blink_state) {
                     SetSmtLedFloat(6, green[0], green[1], green[2]);
+                }
+                else if (dual_led && sec_state == StateSaver::State::B) {
+                    SetSmtLedFloat(6, teal[0], teal[1], teal[2]);
                 }
                 else {
                     SetSmtLedFloat(6, 0.f, 0.f, 0.f);
@@ -447,6 +452,9 @@ namespace chompi
             else {
                 if (copy_blink_state) {
                     SetSmtLedFloat(5, green[0], green[1], green[2]);
+                }
+                else if (dual_led && sec_state == StateSaver::State::A) {
+                    SetSmtLedFloat(5, teal[0], teal[1], teal[2]);
                 }
                 else {
                     SetSmtLedFloat(5, 0.f, 0.f, 0.f);
@@ -788,6 +796,10 @@ namespace chompi
             if (sManager_->isBankLoading(0) || sManager_->isBankLoading(1)) {
                 if (buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_26)) {
                     chompi_key_pressed = numberOfPresses == 1;
+                    if (numberOfPresses != 1) {
+                        key21_held_ = false;
+                        key22_held_ = false;
+                    }
                     return false;
                 }
                 return true;
@@ -918,6 +930,11 @@ namespace chompi
             {
                 chompi_key_pressed = rising;
 
+                if (!rising) {
+                    key21_held_ = false;
+                    key22_held_ = false;
+                }
+
                 if(rising && selected_slot != kSlotNone)
                 {
                     if(preset_mode == PresetMode::SAVE_SEL)
@@ -997,7 +1014,8 @@ namespace chompi
                         fx_->setEngine(CHROMATIC);
                         saveState(1, state_->getState());
                         recallState(0, state_->getState(), false);
-                        if (!arpSeq_->getPlay(SLICE) && !arpSeq_->getEngineSustain(1)) {
+                        if (!arpSeq_->getPlay(SLICE) && !arpSeq_->getEngineSustain(1)
+                            && !arpSeq_->getPlay(SLICE + 2) && !arpSeq_->getEngineSustain(SLICE + 2)) {
                             for (size_t i = 0; i < NUM_VOICES; ++i) {
                                 float nn = engines_[SLICE]->chokeVoice(i);
                                 if (nn != -99.f) {
@@ -1011,7 +1029,8 @@ namespace chompi
                         fx_->setEngine(SLICE);
                         saveState(0, state_->getState());
                         recallState(1, state_->getState(), false);
-                        if (!arpSeq_->getPlay(CHROMATIC) && !arpSeq_->getEngineSustain(0)) {
+                        if (!arpSeq_->getPlay(CHROMATIC) && !arpSeq_->getEngineSustain(0)
+                            && !arpSeq_->getPlay(CHROMATIC + 2) && !arpSeq_->getEngineSustain(CHROMATIC + 2)) {
                             for (size_t i = 0; i < NUM_VOICES; ++i) {
                                 float nn = engines_[CHROMATIC]->chokeVoice(i);
                                 if (nn != -99.f) {
@@ -1053,21 +1072,33 @@ namespace chompi
             case static_cast<uint16_t>(Hardware::SwId::KEY_21): // A State
             {
                 if (rising) {
-                    if (state_->getState()!= StateSaver::State::A) {
-                        arpSeq_->setTempNote();
-                        saveState(fx_->getEngine(), StateSaver::State::B);
-                        size_t dst = ((fx_->getEngine() << 1) | state_->getState()) ^ 0b10;
-                        state_->setPlay(dst, arpSeq_->getPlay(fx_->getEngine() ^ 1));
-                        recallState(fx_->getEngine(), StateSaver::State::A, true);
-                        state_->setState(true);
-                        arpSeq_->checkTempNote();
+                    key21_held_ = true;
+                    if (key22_held_) {
+                        // KEY_22 pressed first: B primary + A sequences
+                        copy_pressed = false;
+                        startSecondaryState(StateSaver::State::A);
                     }
                     else {
-                        copy_time = System::GetNow();
-                        copy_pressed = true;
+                        if (state_->isDualState()) {
+                            stopSecondaryState();
+                        }
+                        if (state_->getState()!= StateSaver::State::A) {
+                            arpSeq_->setTempNote();
+                            saveState(fx_->getEngine(), StateSaver::State::B);
+                            size_t dst = ((fx_->getEngine() << 1) | state_->getState()) ^ 0b10;
+                            state_->setPlay(dst, arpSeq_->getPlay(fx_->getEngine() ^ 1));
+                            recallState(fx_->getEngine(), StateSaver::State::A, true);
+                            state_->setState(true);
+                            arpSeq_->checkTempNote();
+                        }
+                        else {
+                            copy_time = System::GetNow();
+                            copy_pressed = true;
+                        }
                     }
                 }
                 else {
+                    key21_held_ = false;
                     copy_pressed = false;
                 }
                 break;
@@ -1076,21 +1107,33 @@ namespace chompi
             {
                 if(rising)
                 {
-                    if (state_->getState() != StateSaver::State::B) {
-                        arpSeq_->setTempNote();
-                        saveState(fx_->getEngine(), StateSaver::State::A);
-                        size_t dst = ((fx_->getEngine() << 1) | state_->getState()) ^ 0b10;
-                        state_->setPlay(dst, arpSeq_->getPlay(fx_->getEngine() ^ 1));
-                        recallState(fx_->getEngine(), StateSaver::State::B, true);
-                        state_->setState(false);
-                        arpSeq_->checkTempNote();
+                    key22_held_ = true;
+                    if (key21_held_) {
+                        // KEY_21 pressed first: A primary + B sequences
+                        copy_pressed = false;
+                        startSecondaryState(StateSaver::State::B);
                     }
                     else {
-                        copy_time = System::GetNow();
-                        copy_pressed = true;
+                        if (state_->isDualState()) {
+                            stopSecondaryState();
+                        }
+                        if (state_->getState() != StateSaver::State::B) {
+                            arpSeq_->setTempNote();
+                            saveState(fx_->getEngine(), StateSaver::State::A);
+                            size_t dst = ((fx_->getEngine() << 1) | state_->getState()) ^ 0b10;
+                            state_->setPlay(dst, arpSeq_->getPlay(fx_->getEngine() ^ 1));
+                            recallState(fx_->getEngine(), StateSaver::State::B, true);
+                            state_->setState(false);
+                            arpSeq_->checkTempNote();
+                        }
+                        else {
+                            copy_time = System::GetNow();
+                            copy_pressed = true;
+                        }
                     }
                 }
                 else {
+                    key22_held_ = false;
                     copy_pressed = false;
                 }
                 break;
@@ -1227,6 +1270,8 @@ namespace chompi
             fx_reset = false;
             pitch_reset = false;
             chompi_key_pressed = true;
+            key21_held_ = false;
+            key22_held_ = false;
 
             input_toggled_ = false;
 
@@ -1407,7 +1452,29 @@ namespace chompi
             clock_manager_->setDiv(eng, state->clock_div);
         }
 
+        /** Begin dual-state playback: the secondary state's saved Chromatic and
+         *  Slice sequences play in the background through the primary audio path. */
+        void startSecondaryState(StateSaver::State secondary) {
+            if (state_->isDualState()) {
+                arpSeq_->stopSecondary();
+            }
+            state_->setDualState(true, secondary);
+            for (size_t eng = 0; eng < 2; ++eng) {
+                size_t slot = eng * 2 + static_cast<size_t>(secondary);
+                arpSeq_->startSecondaryTrack(eng, state_->Recall(slot));
+            }
+        }
+
+        void stopSecondaryState() {
+            arpSeq_->stopSecondary();
+            state_->clearDualState();
+        }
+
         void startBankSwitch(size_t eng, uint8_t new_bank) {
+            // bank switch exits dual-state playback
+            if (state_->isDualState()) {
+                stopSecondaryState();
+            }
             arpSeq_->stopForBankSwitch(eng);
             for (size_t i = 0; i < NUM_VOICES; ++i) {
                 float nn = engines_[eng]->chokeVoice(i);
@@ -1484,6 +1551,7 @@ namespace chompi
         uint32_t last_blink;
 
         bool copy_pressed, copy_blinking, copy_blink_state;
+        bool key21_held_ = false, key22_held_ = false;
         uint32_t copy_time, copy_blink_time, last_copy_blink;
 
         int32_t window_encoder_counter;

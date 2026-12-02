@@ -120,7 +120,13 @@ void AudioCallback(AudioHandle::InputBuffer in, AudioHandle::OutputBuffer out, s
     if (cManager.checkIntervalExpired(1)) {
         arpSeq.setClockEdge(1);
     }
-    cManager.checkIntervalExpired(2);
+    if (cManager.checkIntervalExpired(2)) {
+        arpSeq.setClockEdge(2);
+    }
+    if (cManager.checkIntervalExpired(3)) {
+        arpSeq.setClockEdge(3);
+    }
+    cManager.checkIntervalExpired(4);
     arpSeq.Prepare();
     for (size_t i = 0; i < kNumEngines; ++i) {
         engines[i]->Prepare();
@@ -411,7 +417,7 @@ int main(void)
     ui.Init(&fx, &cManager, &arpSeq, &sManager, &hw, &presets, options.pitch_shift_quantization, 
         engines, &stateSaver, &options);
 
-    arpSeq.Init(engines, &cManager, &hw, &options);
+    arpSeq.Init(engines, &cManager, &hw, &options, &stateSaver);
     hw.setMidiCCOut(options.midi_cc_out);
     midi.setMidiOptions(options.midi_ch_in, options.midi_cc_in, options.transport_type);
 

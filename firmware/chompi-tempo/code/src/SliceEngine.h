@@ -29,6 +29,9 @@ class sliceVoice {
         amp_env_.SetAttackTime(.005f);
         amp_env_.SetReleaseTime(.005f);
 
+        activeFromUser = false;
+        activeFromSequencer = false;
+        activeFromSecondarySequencer = false;
         sustain = true;
     }
 
@@ -61,6 +64,7 @@ class sliceVoice {
     float nn;
     bool activeFromUser;
     bool activeFromSequencer;
+    bool activeFromSecondarySequencer;
     Adsr amp_env_;
     bool sustain;
     private:
@@ -202,8 +206,11 @@ class sliceEngine : public BaseEngine {
             if (src == KeyRequest::Source::USER) {
                 myVoices[idx].activeFromUser = true;
             }
-            else {
+            else if (src == KeyRequest::Source::SEQUENCER) {
                 myVoices[idx].activeFromSequencer = true;
+            }
+            else {
+                myVoices[idx].activeFromSecondarySequencer = true;
             }
             // Shift other priorities
             for (int i = 0; i < NUM_VOICES; ++i) {
@@ -244,11 +251,18 @@ class sliceEngine : public BaseEngine {
                 myVoices[voiceToSteal].gate_ = true;
                 myVoices[voiceToSteal].player_.resetPlayer(myVoices[voiceToSteal].amp_env_.IsRunning());
                 myVoices[voiceToSteal].prioroty = 0;  // Reset priority
+                // Stolen voice changes key, so any previous source flags are stale
+                myVoices[voiceToSteal].activeFromUser = false;
+                myVoices[voiceToSteal].activeFromSequencer = false;
+                myVoices[voiceToSteal].activeFromSecondarySequencer = false;
                 if (src == KeyRequest::Source::USER) {
                     myVoices[voiceToSteal].activeFromUser = true;
                 }
-                else {
+                else if (src == KeyRequest::Source::SEQUENCER) {
                     myVoices[voiceToSteal].activeFromSequencer = true;
+                }
+                else {
+                    myVoices[voiceToSteal].activeFromSecondarySequencer = true;
                 }
             }
 
@@ -267,10 +281,14 @@ class sliceEngine : public BaseEngine {
                 if (src == KeyRequest::Source::USER) {
                     myVoices[i].activeFromUser = false;
                 }
-                else {
+                else if (src == KeyRequest::Source::SEQUENCER) {
                     myVoices[i].activeFromSequencer = false;
                 }
-                if (!myVoices[i].activeFromUser && !myVoices[i].activeFromSequencer) {
+                else {
+                    myVoices[i].activeFromSecondarySequencer = false;
+                }
+                if (!myVoices[i].activeFromUser && !myVoices[i].activeFromSequencer
+                    && !myVoices[i].activeFromSecondarySequencer) {
                     myVoices[i].gate_ = false;
                 }
                 break;
@@ -608,6 +626,9 @@ class sliceEngine : public BaseEngine {
     }
 
     float chokeVoice(size_t voice) override {
+        myVoices[voice].activeFromUser = false;
+        myVoices[voice].activeFromSequencer = false;
+        myVoices[voice].activeFromSecondarySequencer = false;
         if (myVoices[voice].gate_) {
             myVoices[voice].gate_ = false;
             return myVoices[voice].nn;

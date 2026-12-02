@@ -53,29 +53,33 @@ class clockManager {
         base_freq_ = base_freq * 2;
         prescaler_ = 239;
 
-        SyncDivPos[0] = SyncDivPos[1] = FreeDivPos[0] = FreeDivPos[1] = 2;
-        newSyncDivPos[0] = newSyncDivPos[1] = newFreeDivPos[0] = newFreeDivPos[1] = 2;
-        MIDIclockDiv[0] = MIDIclockDiv[1] = 12;
+        for (size_t i = 0; i < kNumClockTracks; ++i) {
+            SyncDivPos[i] = FreeDivPos[i] = 2;
+            newSyncDivPos[i] = newFreeDivPos[i] = 2;
+            MIDIclockDiv[i] = 12;
+            MIDIcounter[i] = 0;
+            intervalCounter[i] = 0;
+            freeEncoderCounter[i] = syncEncoderCounter[i] = 30;
+            deferredDivChange[i] = false;
+        }
+        intervalCounter[kMasterClockSlot] = 0;
+        MIDIcounter[kMasterClockSlot] = 0;
+        for (size_t i = 0; i <= kMasterClockSlot; ++i) {
+            calculatedInterval[i] = 12;
+        }
 
         AvgIdx = 0;
         intervalUsSync = 320000;
         sync_tempo = 187;
 
-        MIDIcounter[0] = MIDIcounter[1] = 0;
-        intervalCounter[0] = intervalCounter[1] = 0;
-        calculatedInterval[0] = calculatedInterval[1] = calculatedInterval[2] = 12;
-
         current_tempo = 320; //Initial clock tempo 320 bpm
         changeTempo(0);
-
-        // Middle position ticks number
-        freeEncoderCounter[0] = freeEncoderCounter[1] = syncEncoderCounter[0] = syncEncoderCounter[1] = 30;
     }
 
     bool checkIntervalExpired(size_t eng) {
         if (mode_ == FREE && intervalCounter[eng] >= calculatedInterval[eng]) {
-            if (eng == 2) {
-                for (size_t i = 0; i < 2; ++i) {
+            if (eng == kMasterClockSlot) {
+                for (size_t i = 0; i < kNumClockTracks; ++i) {
                     if (deferredDivChange[i]) {
                         FreeDivPos[i] = newFreeDivPos[i];
                         calculatedInterval[i] = freeDivs[FreeDivPos[i]].clock_division;
@@ -122,9 +126,9 @@ class clockManager {
     }
 
     void incrementCounters() {
-        intervalCounter[0]++;
-        intervalCounter[1]++;
-        intervalCounter[2]++;
+        for (size_t i = 0; i <= kMasterClockSlot; ++i) {
+            intervalCounter[i]++;
+        }
     }
 
     void toggleClockMode() {
@@ -259,6 +263,24 @@ class clockManager {
         deferredDivChange[eng] = true;
     }
 
+    /** Apply a div position immediately (used when starting secondary tracks,
+     *  where waiting for the deferred change would leave a stale interval). */
+    void setDivImmediate(size_t eng, size_t div) {
+        if (div > 4) {
+            div = 4;
+        }
+        if (mode_ == FREE) {
+            FreeDivPos[eng] = newFreeDivPos[eng] = static_cast<uint8_t>(div);
+            calculatedInterval[eng] = freeDivs[div].clock_division;
+            deferredDivChange[eng] = false;
+        }
+        else {
+            SyncDivPos[eng] = static_cast<uint8_t>(div);
+            MIDIclockDiv[eng] = syncDivs[div].clock_division;
+        }
+        setNow(eng);
+    }
+
     void setNow(size_t eng) {
         if (mode_ == FREE) {
             intervalCounter[eng] = 0;
@@ -271,8 +293,9 @@ class clockManager {
     void processMidiClock() {
         AvgIdx++;
         // increment MIDI counters for existing logic
-        MIDIcounter[0]++;
-        MIDIcounter[1]++;
+        for (size_t i = 0; i < kNumClockTracks; ++i) {
+            MIDIcounter[i]++;
+        }
     }
 
     void averageMidiClock() {
@@ -318,25 +341,30 @@ class clockManager {
 
     int mode_;
 
+    /** Sequence clock slots: 0,1 = primary chromatic/slice, 2,3 = secondary. */
+    static constexpr size_t kNumClockTracks = 4;
+    /** Master counter slot that applies deferred div changes for all tracks. */
+    static constexpr size_t kMasterClockSlot = 4;
+
     private:
-    float calculatedInterval[2 + 1];
+    float calculatedInterval[kNumClockTracks + 1];
 
-    size_t intervalCounter[2 + 1];
-    uint8_t MIDIcounter[2 + 1];
+    size_t intervalCounter[kNumClockTracks + 1];
+    uint8_t MIDIcounter[kNumClockTracks + 1];
 
-    uint8_t MIDIclockDiv[2 + 1];
+    uint8_t MIDIclockDiv[kNumClockTracks + 1];
 
-    uint8_t SyncDivPos[2];
-    uint8_t FreeDivPos[2];
-    uint8_t newSyncDivPos[2];
-    uint8_t newFreeDivPos[2];
+    uint8_t SyncDivPos[kNumClockTracks];
+    uint8_t FreeDivPos[kNumClockTracks];
+    uint8_t newSyncDivPos[kNumClockTracks];
+    uint8_t newFreeDivPos[kNumClockTracks];
 
     uint32_t current_tempo;
     uint32_t sync_tempo;
-    float noteTime[2];
+    float noteTime[kNumClockTracks];
 
-    int32_t syncEncoderCounter[2];
-    int32_t freeEncoderCounter[2];
+    int32_t syncEncoderCounter[kNumClockTracks];
+    int32_t freeEncoderCounter[kNumClockTracks];
 
     size_t intervalUsFree, intervalUsSync;
     float intervalUsSync_f;
@@ -356,5 +384,5 @@ class clockManager {
     size_t base_freq_;
     size_t prescaler_;
 
-    bool deferredDivChange[2];
+    bool deferredDivChange[kNumClockTracks];
 };

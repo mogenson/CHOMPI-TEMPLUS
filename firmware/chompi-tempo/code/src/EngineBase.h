@@ -23,6 +23,7 @@ struct KeyRequest
     {
         USER,
         SEQUENCER,
+        SECONDARY_SEQUENCER,
     };
 
     Type type_;

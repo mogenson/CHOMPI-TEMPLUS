@@ -28,6 +28,9 @@ class sampleVoice {
         amp_env.SetAttackTime(.005f);
         amp_env.SetReleaseTime(.005f);
 
+        activeFromUser = false;
+        activeFromSequencer = false;
+        activeFromSecondarySequencer = false;
         sustain = true;
     }
 
@@ -60,6 +63,7 @@ class sampleVoice {
     Adsr filt_env;
     bool activeFromUser;
     bool activeFromSequencer;
+    bool activeFromSecondarySequencer;
     bool sustain;
 
     samplePlayer player_;
@@ -202,8 +206,11 @@ class sampleEngine : public BaseEngine {
             if (src == KeyRequest::Source::USER) {
                 myVoices[idx].activeFromUser = true;
             }
-            else {
+            else if (src == KeyRequest::Source::SEQUENCER) {
                 myVoices[idx].activeFromSequencer = true;
+            }
+            else {
+                myVoices[idx].activeFromSecondarySequencer = true;
             }
             // Shift other priorities
             for (int i = 0; i < NUM_VOICES; ++i) {
@@ -243,11 +250,18 @@ class sampleEngine : public BaseEngine {
                 myVoices[voiceToSteal].gate = true;
                 myVoices[voiceToSteal].player_.resetPlayer(myVoices[voiceToSteal].amp_env.IsRunning());
                 myVoices[voiceToSteal].prioroty = 0;  // Reset priority
+                // Stolen voice changes key, so any previous source flags are stale
+                myVoices[voiceToSteal].activeFromUser = false;
+                myVoices[voiceToSteal].activeFromSequencer = false;
+                myVoices[voiceToSteal].activeFromSecondarySequencer = false;
                 if (src == KeyRequest::Source::USER) {
                     myVoices[voiceToSteal].activeFromUser = true;
                 }
-                else {
+                else if (src == KeyRequest::Source::SEQUENCER) {
                     myVoices[voiceToSteal].activeFromSequencer = true;
+                }
+                else {
+                    myVoices[voiceToSteal].activeFromSecondarySequencer = true;
                 }
             }
 
@@ -266,10 +280,14 @@ class sampleEngine : public BaseEngine {
                 if (src == KeyRequest::Source::USER) {
                     myVoices[i].activeFromUser = false;
                 }
-                else {
+                else if (src == KeyRequest::Source::SEQUENCER) {
                     myVoices[i].activeFromSequencer = false;
                 }
-                if (!myVoices[i].activeFromUser && !myVoices[i].activeFromSequencer) {
+                else {
+                    myVoices[i].activeFromSecondarySequencer = false;
+                }
+                if (!myVoices[i].activeFromUser && !myVoices[i].activeFromSequencer
+                    && !myVoices[i].activeFromSecondarySequencer) {
                     myVoices[i].gate = false;
                 }
                 break;
@@ -582,6 +600,9 @@ class sampleEngine : public BaseEngine {
     }
 
     float chokeVoice(size_t voice) override {
+        myVoices[voice].activeFromUser = false;
+        myVoices[voice].activeFromSequencer = false;
+        myVoices[voice].activeFromSecondarySequencer = false;
         if (myVoices[voice].gate) {
             myVoices[voice].gate = false;
             return myVoices[voice].nn;

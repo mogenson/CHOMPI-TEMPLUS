@@ -1,5 +1,7 @@
 #pragma once
 #include "daisy.h"
+#include "NoteInfo.h"
+#include <vector>
 
 struct SavedState {
     float enc_values[2][4];
@@ -48,6 +50,8 @@ class StateSaver {
         states_[SliceB].loop = 0.f;
 
         curState = A;
+        dual_state_ = false;
+        secondaryState = B;
     }
 
     State getState() {
@@ -121,7 +125,26 @@ class StateSaver {
         states_[st].play = play;
     }
 
+    void setDualState(bool active, State secondary) {
+        dual_state_ = active;
+        secondaryState = secondary;
+    }
+
+    void clearDualState() {
+        dual_state_ = false;
+    }
+
+    bool isDualState() const {
+        return dual_state_;
+    }
+
+    State getSecondaryState() const {
+        return secondaryState;
+    }
+
     private:
     SavedState states_[StateSlot::LAST];
     State curState;
+    bool dual_state_ = false;
+    State secondaryState = B;
 };
