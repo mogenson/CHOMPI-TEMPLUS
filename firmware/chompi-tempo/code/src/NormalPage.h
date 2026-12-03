@@ -701,6 +701,10 @@ namespace chompi
                     if(!isRetriggering)
                     {
                         if (arpSeq_->getLatch()) {
+                            // enter the note into the open sequencer step on press down;
+                            // the step advances once all keys are released
+                            arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
+                                static_cast<float>(key_map[buttonID] - 60), buttonID, 127.f));
                             if (!is_chromatic_rest && !arpSeq_->getPlay(fx_->getEngine()) &&
                                 !(arpSeq_->getSustain() && arpSeq_->isKeyInSeq(buttonID, fx_->getEngine()))) {
                                 engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
@@ -737,10 +741,10 @@ namespace chompi
                         }
                         if (arpSeq_->getLatch()) {
                             if (buttonID < 32) {
-                                bool captured_by_sustain = arpSeq_->getSustain() &&
-                                    (key_press_time_[buttonID] <= arpSeq_->getSustainActivatedTime());
-                                if (key_pressed_[buttonID] && !key_long_handled_[buttonID] && !captured_by_sustain) {
-                                    arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
+                                if (key_pressed_[buttonID]) {
+                                    // release notifies the sequencer so the open step
+                                    // closes once all keys are released
+                                    arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
                                         static_cast<float>(key_map[buttonID] - 60), buttonID, 127.f));
                                 }
                                 key_pressed_[buttonID] = false;

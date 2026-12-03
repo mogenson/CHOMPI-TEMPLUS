@@ -115,8 +115,8 @@ class MidiManager {
                             engines_[fx_->getEngine()]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP, 
                                 transpose_nn, midi2key[key], 127.f));
                         }
-                        if (arpSeq_->getPlay(fx_->getEngine()) || (arpSeq_->getLatch() && !arpSeq_->getSustain())) {
-                            arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP, 
+                        if (arpSeq_->getPlay(fx_->getEngine()) || arpSeq_->getLatch()) {
+                            arpSeq_->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
                                 transpose_nn, midi2key[key], 127.f));
                         }
                     }

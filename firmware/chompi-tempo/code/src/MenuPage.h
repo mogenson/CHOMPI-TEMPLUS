@@ -1381,7 +1381,7 @@ namespace chompi
             myState.play = arpSeq_->getPlay(eng);
             myState.latch_state = arpSeq_->getLatchType(eng);
             myState.arp_randomness = arp_randomness;
-            std::vector<NoteInfo> *seq = arpSeq_->getSequence(eng);
+            std::vector<NotesInfo> *seq = arpSeq_->getSequence(eng);
             size_t slot = eng * 2 + static_cast<size_t>(st);
             state_->Save(slot, &myState, seq);
         }

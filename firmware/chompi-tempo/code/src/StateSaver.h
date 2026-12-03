@@ -1,6 +1,6 @@
 #pragma once
 #include "daisy.h"
-#include "NoteInfo.h"
+#include "NotesInfo.h"
 #include <vector>
 
 struct SavedState {
@@ -24,7 +24,7 @@ struct SavedState {
     bool play;
     size_t latch_state;
     float arp_randomness;
-    std::vector<NoteInfo> sequence;
+    std::vector<NotesInfo> sequence;
 };
 
 class StateSaver {
@@ -67,7 +67,7 @@ class StateSaver {
         }
     }
 
-    void Save(size_t slot, SavedState *st, std::vector<NoteInfo> *seq) {
+    void Save(size_t slot, SavedState *st, std::vector<NotesInfo> *seq) {
         for (size_t page = 0; page < 2; ++page) {
             for (size_t enc = 0; enc < 4; ++enc) {
                 states_[slot].enc_values[page][enc] = st->enc_values[page][enc];

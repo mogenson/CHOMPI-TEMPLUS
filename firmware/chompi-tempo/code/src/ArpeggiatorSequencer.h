@@ -6,8 +6,10 @@
 #include "hardware.h"
 #include "OptionsManager.h"
 #include "temp_led_stuff.h"
-#include "NoteInfo.h"
+#include "NotesInfo.h"
 #include "StateSaver.h"
+
+static_assert(kMaxChordNotes == NUM_VOICES, "a step may not exceed the voice count");
 
 constexpr size_t kMaxDeferFrames = 30;
 constexpr size_t kNumEngines = 2;
@@ -15,7 +17,7 @@ constexpr size_t kNumEngines = 2;
  *  Secondary tracks are routed to engines_[track & 1] and midi_out_channel_[track & 1]. */
 constexpr size_t kNumSeqTracks = 4;
 
-constexpr size_t keyMap[32] = {99, 99, 99, 7, 99, 99, 8, 1, 2, 4, 5, 7, 3, 6, 8, 
+constexpr size_t keyMap[32] = {99, 99, 99, 7, 99, 99, 8, 1, 2, 4, 5, 7, 3, 6, 8,
                                     0, 9, 11, 12, 14, 16, 10, 13, 15, 17, 19, 21, 23, 24, 18, 20, 22};
 
 enum patternMode {
@@ -70,7 +72,7 @@ class ArpeggiatorSequencer {
             curIdx[i] = 0;
             restIdx[i] = 0;
             next_order_[i] = 0;
-            prev_played_key_[i] = -1;
+            prev_step_count_[i] = 0;
             sustainMode_[i] = false;
             sustain_activated_time_[i] = 0;
             clock_edge_[i] = false;
@@ -79,8 +81,11 @@ class ArpeggiatorSequencer {
             just_swapped_sequence_[i] = false;
             skip_next_note_[i] = false;
             randomness_[i] = 0.f;
-            out_pitch_[i] = 0.f;
             ping_pong_up_[i] = true;
+            entry_held_[i] = 0;
+            deferred_step_[i].count_ = 0;
+            temp_step_[i].count_ = 0;
+            pattern_switch_step_[i].count_ = 0;
         }
 
         left_lights_ = true;
@@ -109,15 +114,7 @@ class ArpeggiatorSequencer {
                     }
                     if (restPatterns[rest_pattern_[i]][restIdx[i]]) {
                         pushKeyRequest(false, i);
-                        if (notes[i].size() > 0 && notes[i][curIdx[i]].remove_) {
-                            notes[i].erase(notes[i].begin() + curIdx[i]);
-                            if (notes[i].empty()) {
-                                curIdx[i] = 0;
-                            }
-                            else if (curIdx[i] >= static_cast<int16_t>(notes[i].size())) {
-                                curIdx[i] = static_cast<int16_t>(notes[i].size()) - 1;
-                            }
-                        }
+                        eraseMarkedNotes(i);
                         if (notes[i].size() > 0) {
                             getNewIdx(false, i);
                             getNewRestIdx(i);
@@ -126,15 +123,7 @@ class ArpeggiatorSequencer {
                     }
                     else {
                         pushKeyRequest(false, i);
-                        if (notes[i].size() > 0 && notes[i][curIdx[i]].remove_) {
-                            notes[i].erase(notes[i].begin() + curIdx[i]);
-                            if (notes[i].empty()) {
-                                curIdx[i] = 0;
-                            }
-                            else if (curIdx[i] >= static_cast<int16_t>(notes[i].size())) {
-                                curIdx[i] = static_cast<int16_t>(notes[i].size()) - 1;
-                            }
-                        }
+                        eraseMarkedNotes(i);
                         getNewRestIdx(i);
                     }
                 }
@@ -151,21 +140,19 @@ class ArpeggiatorSequencer {
         // the user request FIFO consumer below stays primary-only.
         for (size_t i = 0; i < kNumSeqTracks; ++i) {
             if (deferring_trig_[i]) {
-                if (notes[i].empty()) {
+                if (notes[i].empty() || deferred_step_[i].count_ == 0) {
                     deferring_trig_[i] = false;
                 }
                 else {
                     defer_frames_[i]++;
                     if (defer_frames_[i] >= kMaxDeferFrames) {
-                        if (curIdx[i] < 0 || curIdx[i] >= static_cast<int16_t>(notes[i].size())) {
-                            curIdx[i] = 0;
+                        for (uint8_t n = 0; n < deferred_step_[i].count_; ++n) {
+                            ChordNote &cn = deferred_step_[i].notes[n];
+                            engines_[i & 1]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
+                                cn.transpose_nn_, cn.key_, 127.f, trackSource(i)));
+                            engines_[i & 1]->handleRetrigEnv(false, cn.key_);
                         }
-                        engines_[i & 1]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
-                            out_pitch_[i], notes[i][curIdx[i]].key_, 127.f, trackSource(i)));
-
                         deferring_trig_[i] = false;
-
-                        engines_[i & 1]->handleRetrigEnv(false, notes[i][curIdx[i]].key_);
                     }
                 }
             }
@@ -175,73 +162,130 @@ class ArpeggiatorSequencer {
             if (latch_[engine_type_]) {
                 //seq mode
                 if (req.type_ == KeyRequest::Type::START) {
-                    if (getKeyCount(req.key_, engine_type_) < chompi::kMaxNotesPerKey) {
-                        addKey(req);
-                        if (pattern_[engine_type_] != SEQUENCE) {
-                            sortByKey();
+                    // enter the note into the open step on press down; the step
+                    // stays open until all keys are released (see STOP below)
+                    size_t tr = engine_type_;
+                    bool is_rest_key = (tr == 0 && req.key_ == 28);
+                    if (entry_held_[tr] == 0) {
+                        NotesInfo step;
+                        step.order_ = next_order_[tr]++;
+                        notes[tr].push_back(step);
+                    }
+                    NotesInfo &open = notes[tr].back();
+                    bool open_is_rest = (tr == 0 && open.count_ == 1 && open.notes[0].key_ == 28);
+                    bool dup = false;
+                    for (uint8_t n = 0; n < open.count_; ++n) {
+                        dup |= (open.notes[n].key_ == req.key_);
+                    }
+                    bool accept = !dup
+                        && (is_rest_key ? (open.count_ == 0) : !open_is_rest)
+                        && open.count_ < kMaxChordNotes
+                        && getKeyCount(req.key_, tr) < chompi::kMaxNotesPerKey;
+                    if (accept) {
+                        open.notes[open.count_].key_ = req.key_;
+                        open.notes[open.count_].remove_ = false;
+                        open.notes[open.count_].transpose_nn_ = req.transpose_nn_;
+                        open.count_++;
+                    }
+                    // count every press so release tracking stays symmetric
+                    entry_held_[tr]++;
+                }
+                else if (req.type_ == KeyRequest::Type::STOP) {
+                    // release: the open step closes once all keys are released
+                    size_t tr = engine_type_;
+                    if (entry_held_[tr] > 0) {
+                        entry_held_[tr]--;
+                        if (entry_held_[tr] == 0) {
+                            bool added = !notes[tr].empty() && notes[tr].back().count_ > 0;
+                            if (!added && !notes[tr].empty()) {
+                                // every tentative note was long-press removed
+                                notes[tr].pop_back();
+                                clampCurIdx(tr);
+                            }
+                            if (added && pattern_[tr] != SEQUENCE) {
+                                sortByKey();
+                            }
                         }
                     }
                 }
                 else if (req.type_ == KeyRequest::Type::REMOVE_LAST) {
-                    int targetIdx = -1;
-                    uint32_t maxOrder = 0;
-                    for (size_t i = 0; i < notes[engine_type_].size(); ++i) {
-                        if (notes[engine_type_][i].key_ == req.key_ && !notes[engine_type_][i].remove_) {
-                            if (targetIdx == -1 || notes[engine_type_][i].order_ >= maxOrder) {
-                                targetIdx = static_cast<int>(i);
-                                maxOrder = notes[engine_type_][i].order_;
+                    size_t tr = engine_type_;
+                    // Part 1: discard this press's tentative note from the open step
+                    // (the step object itself survives until the gesture closes)
+                    if (entry_held_[tr] > 0 && !notes[tr].empty()) {
+                        NotesInfo &open = notes[tr].back();
+                        for (uint8_t n = 0; n < open.count_; ++n) {
+                            if (open.notes[n].key_ == req.key_ && !open.notes[n].remove_) {
+                                if (play_[tr] && curIdx[tr] == static_cast<int16_t>(notes[tr].size() - 1)) {
+                                    open.notes[n].remove_ = true;
+                                }
+                                else {
+                                    for (uint8_t j = n + 1; j < open.count_; ++j) {
+                                        open.notes[j - 1] = open.notes[j];
+                                    }
+                                    open.count_--;
+                                }
+                                break;
                             }
                         }
                     }
-                    if (targetIdx != -1) {
-                        size_t idx = static_cast<size_t>(targetIdx);
-                        if (play_[engine_type_] && idx == static_cast<size_t>(curIdx[engine_type_])) {
-                            notes[engine_type_][idx].remove_ = true;
+                    // Part 2: remove the most recent matching note outside the open step
+                    int targetStep = -1;
+                    uint8_t targetNote = 0;
+                    uint32_t maxOrder = 0;
+                    size_t limit = notes[tr].size();
+                    if (entry_held_[tr] > 0 && limit > 0) {
+                        limit--; // exclude the open step
+                    }
+                    for (size_t s = 0; s < limit; ++s) {
+                        NotesInfo &step = notes[tr][s];
+                        for (uint8_t n = 0; n < step.count_; ++n) {
+                            if (step.notes[n].key_ == req.key_ && !step.notes[n].remove_) {
+                                if (targetStep == -1 || step.order_ >= maxOrder) {
+                                    targetStep = static_cast<int>(s);
+                                    targetNote = n;
+                                    maxOrder = step.order_;
+                                }
+                            }
+                        }
+                    }
+                    if (targetStep != -1) {
+                        if (play_[tr] && targetStep == static_cast<int>(curIdx[tr])) {
+                            notes[tr][targetStep].notes[targetNote].remove_ = true;
                         }
                         else {
-                            if (idx < static_cast<size_t>(curIdx[engine_type_])) {
-                                curIdx[engine_type_]--;
-                            }
-                            notes[engine_type_].erase(notes[engine_type_].begin() + idx);
-                            if (notes[engine_type_].empty()) {
-                                curIdx[engine_type_] = 0;
-                            }
-                            else if (curIdx[engine_type_] >= static_cast<int16_t>(notes[engine_type_].size())) {
-                                curIdx[engine_type_] = static_cast<int16_t>(notes[engine_type_].size()) - 1;
-                            }
+                            eraseNoteFromStep(tr, static_cast<size_t>(targetStep), targetNote);
                         }
-                        if (sustainMode_[engine_type_] && getKeyCount(req.key_, engine_type_) == 0) {
-                            engines_[engine_type_]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
+                        if (sustainMode_[tr] && getKeyCount(req.key_, tr) == 0) {
+                            engines_[tr]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
                                 req.transpose_nn_, req.key_, 127.f));
-                            hw_->queueMidiNote(midi_out_channel_[engine_type_], static_cast<int>(req.transpose_nn_ + 60), 127, NoteOff);
+                            hw_->queueMidiNote(midi_out_channel_[tr], static_cast<int>(req.transpose_nn_ + 60), 127, NoteOff);
                         }
                     }
-                    else if (sustainMode_[engine_type_]) {
-                        engines_[engine_type_]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
+                    else if (sustainMode_[tr]) {
+                        engines_[tr]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
                             req.transpose_nn_, req.key_, 127.f));
-                        hw_->queueMidiNote(midi_out_channel_[engine_type_], static_cast<int>(req.transpose_nn_ + 60), 127, NoteOff);
+                        hw_->queueMidiNote(midi_out_channel_[tr], static_cast<int>(req.transpose_nn_ + 60), 127, NoteOff);
                     }
                 }
             }
             else {
-                //arp mode
+                //arp mode: each held key is its own single-note step
                 if (req.type_ == KeyRequest::Type::START) {
-                    addKey(req);
+                    pushSingletonStep(engine_type_, req.key_, req.transpose_nn_);
                     if (pattern_[engine_type_] != SEQUENCE) {
                         sortByKey();
                     }
                 }
                 else if (req.type_ == KeyRequest::Type::STOP) {
-                    for (size_t i = 0; i < notes[engine_type_].size(); ++i) {
-                        if (notes[engine_type_][i].key_ == req.key_) {
-                            if (i == static_cast<size_t>(curIdx[engine_type_])) {
-                                notes[engine_type_][i].remove_ = true;
+                    for (size_t s = 0; s < notes[engine_type_].size(); ++s) {
+                        if (notes[engine_type_][s].count_ == 1
+                            && notes[engine_type_][s].notes[0].key_ == req.key_) {
+                            if (static_cast<int16_t>(s) == curIdx[engine_type_]) {
+                                notes[engine_type_][s].notes[0].remove_ = true;
                             }
                             else {
-                                if (i < static_cast<size_t>(curIdx[engine_type_])) {
-                                    curIdx[engine_type_]--;
-                                }
-                                notes[engine_type_].erase(notes[engine_type_].begin() + i);
+                                eraseNoteFromStep(engine_type_, s, 0);
                             }
                             break;
                         }
@@ -253,84 +297,86 @@ class ArpeggiatorSequencer {
 
     void pushKeyRequest(bool start, size_t i) {
         if (start) {
-            out_pitch_[i] = notes[i][curIdx[i]].transpose_nn_;
-            if (i & 1) {
-                out_pitch_[i] = 0.f;
-            }
-            bool event = static_cast<float>(rand()) / static_cast<float>(RAND_MAX) < randomness_[i];
-            if (event) {
-                size_t event_type = static_cast<randomEvent>(rand() % 2);
-                switch (event_type) {
-                    case randomEvent::PITCH_UP: {
-                        out_pitch_[i] += 12.f;
-                    }
-                    break;
-                    case randomEvent::PITCH_DOWN: {
-                        out_pitch_[i] -= 12.f;
-                    }
-                    break;
-                }
-            }
-            if (skip_next_note_[i]) {
-                skip_next_note_[i] = false;
-                prev_played_key_[i] = -1;
+            if (notes[i].empty() || curIdx[i] < 0 || curIdx[i] >= static_cast<int16_t>(notes[i].size())) {
                 return;
             }
-            int8_t cur_key = notes[i][curIdx[i]].key_;
-            bool is_rest = (!(i & 1) && cur_key == 28);
-            if (!is_rest) {
-                if (notes[i].size() == 1 || prev_played_key_[i] == cur_key) {
-                    deferring_trig_[i] = true;
-                    defer_frames_[i] = 0;
-                    engines_[i & 1]->handleRetrigEnv(true, cur_key);
-                }
-                else {
-                    engines_[i & 1]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
-                        out_pitch_[i], cur_key, 127.f, trackSource(i)));
+            NotesInfo &step = notes[i][curIdx[i]];
+            if (skip_next_note_[i]) {
+                skip_next_note_[i] = false;
+                prev_step_count_[i] = 0;
+                return;
+            }
+            // defer the START when the step repeats itself, so the retrigger stays audible
+            bool has_notes = false;
+            for (uint8_t n = 0; n < step.count_; ++n) {
+                if (!(!(i & 1) && step.notes[n].key_ == 28)) {
+                    has_notes = true;
                 }
             }
-            prev_played_key_[i] = -1;
+            bool defer = has_notes && (notes[i].size() == 1 || sharesKeyWithPrev(i, step));
+            if (defer) {
+                deferred_step_[i] = step;
+                for (uint8_t n = 0; n < deferred_step_[i].count_; ++n) {
+                    ChordNote &cn = deferred_step_[i].notes[n];
+                    if (i & 1) {
+                        cn.transpose_nn_ = 0.f;
+                    }
+                    if (static_cast<float>(rand()) / static_cast<float>(RAND_MAX) < randomness_[i]) {
+                        cn.transpose_nn_ += (rand() % 2 == 0) ? 12.f : -12.f;
+                    }
+                    if (!(!(i & 1) && cn.key_ == 28)) {
+                        engines_[i & 1]->handleRetrigEnv(true, cn.key_);
+                    }
+                }
+                deferring_trig_[i] = true;
+                defer_frames_[i] = 0;
+            }
+            else {
+                for (uint8_t n = 0; n < step.count_; ++n) {
+                    ChordNote &cn = step.notes[n];
+                    if (!(i & 1) && cn.key_ == 28) {
+                        continue; // rest
+                    }
+                    float nn = (i & 1) ? 0.f : cn.transpose_nn_;
+                    if (static_cast<float>(rand()) / static_cast<float>(RAND_MAX) < randomness_[i]) {
+                        nn += (rand() % 2 == 0) ? 12.f : -12.f;
+                    }
+                    engines_[i & 1]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
+                        nn, cn.key_, 127.f, trackSource(i)));
+                }
+            }
+            for (uint8_t n = 0; n < step.count_; ++n) {
+                if (!(!(i & 1) && step.notes[n].key_ == 28)) {
+                    hw_->queueMidiNote(midi_out_channel_[i & 1], static_cast<int>(step.notes[n].transpose_nn_ + 60), 127, NoteOn);
+                }
+            }
+            prev_step_count_[i] = 0;
             if (i == engine_type_) {
                 size_t interval = (clock_manager_->getInterval() / 1000) * clock_manager_->getDiv(engine_type_);
                 size_t now = System::GetNow();
                 note_end_time_ = now + interval - 50;
             }
-            if (!is_rest) {
-                hw_->queueMidiNote(midi_out_channel_[i & 1], static_cast<int>(notes[i][curIdx[i]].transpose_nn_ + 60), 127, NoteOn);
-            }
         }
         else {
-            int8_t stop_key = -1;
-            float stop_nn = 0.f;
-            float stop_midi_nn = 0.f;
             if (just_swapped_sequence_[i]) {
-                stop_key = tempNote[i].key_;
-                stop_nn = !(i & 1) ? tempNote[i].transpose_nn_ : 0.f;
-                stop_midi_nn = tempNote[i].transpose_nn_;
+                stopStepNotes(i, temp_step_[i]);
+                recordPrevStep(i, temp_step_[i]);
                 just_swapped_sequence_[i] = false;
                 if (!play_[i]) {
                     skip_next_note_[i] = true;
                 }
             }
             else if (just_changed_pattern_[i]) {
-                stop_key = patternSwitchNote[i].key_;
-                stop_nn = !(i & 1) ? patternSwitchNote[i].transpose_nn_ : 0.f;
-                stop_midi_nn = patternSwitchNote[i].transpose_nn_;
+                stopStepNotes(i, pattern_switch_step_[i]);
+                recordPrevStep(i, pattern_switch_step_[i]);
                 just_changed_pattern_[i] = false;
             }
             else {
-                stop_key = notes[i][curIdx[i]].key_;
-                stop_nn = !(i & 1) ? notes[i][curIdx[i]].transpose_nn_ : 0.f;
-                stop_midi_nn = notes[i][curIdx[i]].transpose_nn_;
-            }
-            if (!(!(i & 1) && stop_key == 28)) {
-                engines_[i & 1]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
-                    stop_nn, stop_key, 127.f, trackSource(i)));
-                prev_played_key_[i] = stop_key;
-                hw_->queueMidiNote(midi_out_channel_[i & 1], static_cast<int>(stop_midi_nn + 60), 127, NoteOff);
-            }
-            else {
-                prev_played_key_[i] = -1;
+                if (notes[i].empty() || curIdx[i] < 0 || curIdx[i] >= static_cast<int16_t>(notes[i].size())) {
+                    return;
+                }
+                stopStepNotes(i, notes[i][curIdx[i]]);
+                recordPrevStep(i, notes[i][curIdx[i]]);
             }
         }
     }
@@ -391,7 +437,7 @@ class ArpeggiatorSequencer {
                 }
                 getNewIdx(true, 0);
                 getNewIdx(true, 1);
-                prev_played_key_[0] = prev_played_key_[1] = -1;
+                prev_step_count_[0] = prev_step_count_[1] = 0;
                 clock_edge_[0] = clock_edge_[1] = false;
                 clock_manager_->setNow(0);
                 clock_manager_->setNow(1);
@@ -436,7 +482,7 @@ class ArpeggiatorSequencer {
             play_[0] = play_[1] = true;
             getNewIdx(true, 0);
             getNewIdx(true, 1);
-            prev_played_key_[0] = prev_played_key_[1] = -1;
+            prev_step_count_[0] = prev_step_count_[1] = 0;
             clock_edge_[0] = clock_edge_[1] = false;
             for (size_t i = 0; i < kNumEngines; ++i) {
                 if (notes[i].size()) {
@@ -475,7 +521,7 @@ class ArpeggiatorSequencer {
         latch_[track] = (st->latch_state >> 1) & 1u;
         sustainMode_[track] = st->latch_state & 1u;
         play_[track] = st->play && !sustainMode_[track];
-        prev_played_key_[track] = -1;
+        prev_step_count_[track] = 0;
         clock_edge_[track] = false;
         deferring_trig_[track] = false;
         defer_frames_[track] = 0;
@@ -489,14 +535,16 @@ class ArpeggiatorSequencer {
         if (sustainMode_[track]) {
             // start all unique sequence keys as sustained notes
             bool started[64] = {false};
-            for (size_t i = 0; i < notes[track].size(); ++i) {
-                int8_t k = notes[track][i].key_;
-                if (k >= 0 && k < 64 && !started[k] && !(eng == 0 && k == 28)) {
-                    started[k] = true;
-                    float nn = (eng == 0) ? notes[track][i].transpose_nn_ : 0.f;
-                    engines_[eng]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
-                        nn, k, 127.f, KeyRequest::Source::SECONDARY_SEQUENCER));
-                    hw_->queueMidiNote(midi_out_channel_[eng], static_cast<int>(notes[track][i].transpose_nn_ + 60), 127, NoteOn);
+            for (const auto &step : notes[track]) {
+                for (uint8_t n = 0; n < step.count_; ++n) {
+                    int8_t k = step.notes[n].key_;
+                    if (k >= 0 && k < 64 && !started[k] && !(eng == 0 && k == 28)) {
+                        started[k] = true;
+                        float nn = (eng == 0) ? step.notes[n].transpose_nn_ : 0.f;
+                        engines_[eng]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
+                            nn, k, 127.f, KeyRequest::Source::SECONDARY_SEQUENCER));
+                        hw_->queueMidiNote(midi_out_channel_[eng], static_cast<int>(step.notes[n].transpose_nn_ + 60), 127, NoteOn);
+                    }
                 }
             }
         }
@@ -521,7 +569,7 @@ class ArpeggiatorSequencer {
             notes[track].clear();
             curIdx[track] = 0;
             next_order_[track] = 0;
-            prev_played_key_[track] = -1;
+            prev_step_count_[track] = 0;
             clock_edge_[track] = false;
             deferring_trig_[track] = false;
             defer_frames_[track] = 0;
@@ -533,13 +581,21 @@ class ArpeggiatorSequencer {
 
     void setEngine(bool g) {
         engine_type_ = g ? 0 : 1;
+        // force-close any open entry step (engine switch mid-gesture)
+        for (size_t tr = 0; tr < kNumEngines; ++tr) {
+            resetEntryTracking(tr);
+        }
     }
 
     bool checkNotePlaying(float req_nn_) {
         if (play_[engine_type_] && !notes[engine_type_].empty() &&
-            curIdx[engine_type_] >= 0 && curIdx[engine_type_] < static_cast<int16_t>(notes[engine_type_].size()) &&
-            req_nn_ == notes[engine_type_][curIdx[engine_type_]].transpose_nn_) {
-            return true;
+            curIdx[engine_type_] >= 0 && curIdx[engine_type_] < static_cast<int16_t>(notes[engine_type_].size())) {
+            const NotesInfo &step = notes[engine_type_][curIdx[engine_type_]];
+            for (uint8_t n = 0; n < step.count_; ++n) {
+                if (step.notes[n].transpose_nn_ == req_nn_) {
+                    return true;
+                }
+            }
         }
         return false;
     }
@@ -578,7 +634,8 @@ class ArpeggiatorSequencer {
                     notes[engine_type_].clear();
                     curIdx[engine_type_] = 0;
                     next_order_[engine_type_] = 0;
-                    prev_played_key_[engine_type_] = -1;
+                    prev_step_count_[engine_type_] = 0;
+                    resetEntryTracking(engine_type_);
                 }
             }
         }
@@ -600,13 +657,15 @@ class ArpeggiatorSequencer {
 
         if (sustainMode_[eng]) {
             bool started[64] = {false};
-            for (size_t i = 0; i < notes[eng].size(); ++i) {
-                int8_t k = notes[eng][i].key_;
-                if (k >= 0 && k < 64 && !started[k] && !(eng == 0 && k == 28)) {
-                    started[k] = true;
-                    float nn = eng == 0 ? notes[eng][i].transpose_nn_ : 0.f;
-                    engines_[eng]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, nn, k, 127.f));
-                    hw_->queueMidiNote(midi_out_channel_[eng], static_cast<size_t>(notes[eng][i].transpose_nn_ + 60), 127, NoteOn);
+            for (const auto &step : notes[eng]) {
+                for (uint8_t n = 0; n < step.count_; ++n) {
+                    int8_t k = step.notes[n].key_;
+                    if (k >= 0 && k < 64 && !started[k] && !(eng == 0 && k == 28)) {
+                        started[k] = true;
+                        float nn = eng == 0 ? step.notes[n].transpose_nn_ : 0.f;
+                        engines_[eng]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START, nn, k, 127.f));
+                        hw_->queueMidiNote(midi_out_channel_[eng], static_cast<size_t>(step.notes[n].transpose_nn_ + 60), 127, NoteOn);
+                    }
                 }
             }
         }
@@ -632,30 +691,29 @@ class ArpeggiatorSequencer {
             sustain_activated_time_[engine_type_] = System::GetNow();
             just_set_latch_ = true;
 
+            // sustain capture closes any open entry step
+            resetEntryTracking(engine_type_);
+
             // First start all sequence keys (deduplicated per key)
             bool started[64] = {false};
-            for (size_t i = 0; i < notes[engine_type_].size(); ++i) {
-                int8_t k = notes[engine_type_][i].key_;
-                if (k >= 0 && k < 64 && !started[k] && !(engine_type_ == 0 && k == 28)) {
-                    started[k] = true;
-                    engines_[engine_type_]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
-                                notes[engine_type_][i].transpose_nn_, k, 127.f));
+            for (const auto &step : notes[engine_type_]) {
+                for (uint8_t n = 0; n < step.count_; ++n) {
+                    int8_t k = step.notes[n].key_;
+                    if (k >= 0 && k < 64 && !started[k] && !(engine_type_ == 0 && k == 28)) {
+                        started[k] = true;
+                        engines_[engine_type_]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::START,
+                                    step.notes[n].transpose_nn_, k, 127.f));
+                    }
                 }
             }
 
-            // Then get all active non-sequence keys into sequence
+            // Then get all active non-sequence keys into sequence as single-note steps
             uint16_t activeKeys[NUM_VOICES] = {255, 255, 255, 255, 255, 255, 255, 255};
             float transpose_nns_[NUM_VOICES] = {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
             engines_[engine_type_]->getActiveKeys(activeKeys, transpose_nns_);
             for (size_t i = 0; i < NUM_VOICES; ++i) {
                 if (activeKeys[i] != 255 && !isKeyInSeq(activeKeys[i], engine_type_)) {
-                    NoteInfo info;
-                    info.key_ = activeKeys[i];
-                    info.order_ = next_order_[engine_type_]++;
-                    info.transpose_nn_ = transpose_nns_[i];
-                    info.key_number_ = keyMap[info.key_];
-                    info.remove_ = false;
-                    notes[engine_type_].push_back(info);
+                    pushSingletonStep(engine_type_, activeKeys[i], transpose_nns_[i]);
                 }
             }
         }
@@ -687,6 +745,7 @@ class ArpeggiatorSequencer {
             stopVoice(eng);
         }
         purgeRemovedNotes(eng);
+        resetEntryTracking(eng);
         clock_edge_[eng] = false;
         deferring_trig_[eng] = false;
         just_swapped_sequence_[eng] = false;
@@ -698,16 +757,10 @@ class ArpeggiatorSequencer {
     }
 
     void stopVoice(size_t track) {
-        size_t eng = track & 1;
         if (!notes[track].empty() && curIdx[track] >= 0 && curIdx[track] < static_cast<int16_t>(notes[track].size())) {
-            int8_t k = notes[track][curIdx[track]].key_;
-            if (!(eng == 0 && k == 28)) {
-                engines_[eng]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
-                    0.f, k, 127.f, trackSource(track)));
-                hw_->queueMidiNote(midi_out_channel_[eng], static_cast<int>(notes[track][curIdx[track]].transpose_nn_ + 60), 127, NoteOff);
-            }
+            stopStepNotes(track, notes[track][curIdx[track]]);
         }
-        prev_played_key_[track] = -1;
+        prev_step_count_[track] = 0;
     }
 
     void stopPrimaryVoices() {
@@ -717,10 +770,17 @@ class ArpeggiatorSequencer {
     }
 
     bool isCurStepPendingRemoval(size_t key, size_t eng) const {
-        return play_[eng] && !notes[eng].empty() &&
-               curIdx[eng] >= 0 && curIdx[eng] < static_cast<int16_t>(notes[eng].size()) &&
-               notes[eng][curIdx[eng]].key_ == static_cast<int8_t>(key) &&
-               notes[eng][curIdx[eng]].remove_;
+        if (!(play_[eng] && !notes[eng].empty() &&
+              curIdx[eng] >= 0 && curIdx[eng] < static_cast<int16_t>(notes[eng].size()))) {
+            return false;
+        }
+        const NotesInfo &step = notes[eng][curIdx[eng]];
+        for (uint8_t n = 0; n < step.count_; ++n) {
+            if (step.notes[n].key_ == static_cast<int8_t>(key) && step.notes[n].remove_) {
+                return true;
+            }
+        }
+        return false;
     }
 
     bool isKeyPlaying(size_t key) {
@@ -733,14 +793,16 @@ class ArpeggiatorSequencer {
         }
         else if (engine_type_ == 0 && play_[0] && !notes[0].empty() &&
                  curIdx[0] >= 0 && curIdx[0] < static_cast<int16_t>(notes[0].size()) &&
-                 notes[0][curIdx[0]].key_ == 28 && key == 28) {
+                 isRestStep(0, curIdx[0]) && key == 28) {
             led_on = true;
         }
         if (play_[engine_type_] && !notes[engine_type_].empty()) {
-            volatile size_t next_key = notes[engine_type_][peekNextNote()].key_;
-            volatile size_t now = System::GetNow();
-            if (key == next_key && now > note_end_time_) {
-                led_on = false;
+            const NotesInfo &next = notes[engine_type_][peekNextNote()];
+            size_t now = System::GetNow();
+            for (uint8_t n = 0; n < next.count_; ++n) {
+                if (next.notes[n].key_ == static_cast<int8_t>(key) && now > note_end_time_) {
+                    led_on = false;
+                }
             }
         }
         return led_on;
@@ -755,16 +817,16 @@ class ArpeggiatorSequencer {
         if (old_pattern_ == SEQUENCE) {
             if (!just_changed_pattern_[engine_type_]) {
                 just_changed_pattern_[engine_type_] = true;
-                patternSwitchNote[engine_type_] = notes[engine_type_][curIdx[engine_type_]];
+                captureCurrentStep(engine_type_, pattern_switch_step_[engine_type_]);
             }
             sortByKey();
         }
         else if (old_pattern_ == ARP_RANDOM) {
             if (!just_changed_pattern_[engine_type_]) {
                 just_changed_pattern_[engine_type_] = true;
-                patternSwitchNote[engine_type_] = notes[engine_type_][curIdx[engine_type_]];
+                captureCurrentStep(engine_type_, pattern_switch_step_[engine_type_]);
             }
-            std::sort(notes[engine_type_].begin(), notes[engine_type_].end(), [](const NoteInfo& a, const NoteInfo& b) {
+            sortSteps(notes[engine_type_], [](const NotesInfo& a, const NotesInfo& b) {
                 return a.order_ < b.order_;
             });
         }
@@ -795,9 +857,11 @@ class ArpeggiatorSequencer {
 
     size_t getKeyCount(size_t key, size_t eng) const {
         size_t count = 0;
-        for (size_t i = 0; i < notes[eng].size(); ++i) {
-            if (notes[eng][i].key_ == static_cast<int8_t>(key) && !notes[eng][i].remove_) {
-                ++count;
+        for (const auto &step : notes[eng]) {
+            for (uint8_t n = 0; n < step.count_; ++n) {
+                if (step.notes[n].key_ == static_cast<int8_t>(key) && !step.notes[n].remove_) {
+                    ++count;
+                }
             }
         }
         return count;
@@ -811,8 +875,12 @@ class ArpeggiatorSequencer {
         if (isCurStepPendingRemoval(key, 1)) {
             return false;
         }
-        for (size_t i = 0; i < notes[1].size(); ++i) {
-            if (notes[1][curIdx[1]].key_ == static_cast<int8_t>(key)) {
+        if (notes[1].empty() || curIdx[1] < 0 || curIdx[1] >= static_cast<int16_t>(notes[1].size())) {
+            return false;
+        }
+        const NotesInfo &step = notes[1][curIdx[1]];
+        for (uint8_t n = 0; n < step.count_; ++n) {
+            if (step.notes[n].key_ == static_cast<int8_t>(key)) {
                 return true;
             }
         }
@@ -823,22 +891,23 @@ class ArpeggiatorSequencer {
         clock_edge_[eng] = true;
     }
 
-    void setSequence(size_t eng, std::vector<NoteInfo> *seq) {
+    void setSequence(size_t eng, std::vector<NotesInfo> *seq) {
         notes[eng] = *seq;
         uint32_t max_order = 0;
-        for (const auto& n : notes[eng]) {
-            if (n.order_ >= max_order) {
-                max_order = n.order_ + 1;
+        for (const auto& s : notes[eng]) {
+            if (s.order_ >= max_order) {
+                max_order = s.order_ + 1;
             }
         }
         next_order_[eng] = max_order;
         if (notes[eng].empty() || curIdx[eng] >= static_cast<int16_t>(notes[eng].size())) {
             curIdx[eng] = 0;
         }
-        prev_played_key_[eng] = -1;
+        prev_step_count_[eng] = 0;
+        resetEntryTracking(eng);
     }
 
-    std::vector<NoteInfo> *getSequence(size_t eng) {
+    std::vector<NotesInfo> *getSequence(size_t eng) {
         return &notes[eng];
     }
 
@@ -850,7 +919,7 @@ class ArpeggiatorSequencer {
         if (!just_swapped_sequence_[0] && !just_swapped_sequence_[1]) {
             for (size_t i = 0; i < kNumEngines; ++i) {
                 if (notes[i].size()) {
-                    tempNote[i] = notes[i][curIdx[i]];
+                    captureCurrentStep(i, temp_step_[i]);
                     just_swapped_sequence_[i] = true;
                 }
             }
@@ -870,7 +939,7 @@ class ArpeggiatorSequencer {
     }
 
     FIFO<KeyRequest, 64> request_fifo;
-    std::vector<NoteInfo> notes[kNumSeqTracks];
+    std::vector<NotesInfo> notes[kNumSeqTracks];
 
     private:
 
@@ -879,6 +948,124 @@ class ArpeggiatorSequencer {
     static KeyRequest::Source trackSource(size_t track) {
         return track >= kNumEngines ? KeyRequest::Source::SECONDARY_SEQUENCER
                                     : KeyRequest::Source::USER;
+    }
+
+    bool isRestStep(size_t track, size_t step) const {
+        return !(track & 1) && notes[track][step].count_ == 1
+            && notes[track][step].notes[0].key_ == 28;
+    }
+
+    void clampCurIdx(size_t track) {
+        if (notes[track].empty()) {
+            curIdx[track] = 0;
+        }
+        else if (curIdx[track] < 0 || curIdx[track] >= static_cast<int16_t>(notes[track].size())) {
+            curIdx[track] = static_cast<int16_t>(notes[track].size()) - 1;
+        }
+    }
+
+    void resetEntryTracking(size_t track) {
+        if (entry_held_[track] > 0 && !notes[track].empty() && notes[track].back().count_ == 0) {
+            notes[track].pop_back();
+            clampCurIdx(track);
+        }
+        entry_held_[track] = 0;
+    }
+
+    void pushSingletonStep(size_t track, int8_t key, float transpose_nn) {
+        NotesInfo step;
+        step.order_ = next_order_[track]++;
+        step.count_ = 1;
+        step.notes[0].key_ = key;
+        step.notes[0].remove_ = false;
+        step.notes[0].transpose_nn_ = transpose_nn;
+        notes[track].push_back(step);
+    }
+
+    /** Erase note n from a step, erasing the step itself if it empties. */
+    void eraseNoteFromStep(size_t track, size_t step, uint8_t n) {
+        NotesInfo &s = notes[track][step];
+        for (uint8_t j = n + 1; j < s.count_; ++j) {
+            s.notes[j - 1] = s.notes[j];
+        }
+        s.count_--;
+        if (s.count_ == 0) {
+            if (static_cast<int16_t>(step) < curIdx[track]) {
+                curIdx[track]--;
+            }
+            notes[track].erase(notes[track].begin() + step);
+            clampCurIdx(track);
+        }
+    }
+
+    /** Erase remove_-marked notes in the current step (marks only ever exist there). */
+    void eraseMarkedNotes(size_t i) {
+        if (notes[i].empty() || curIdx[i] < 0 || curIdx[i] >= static_cast<int16_t>(notes[i].size())) {
+            return;
+        }
+        NotesInfo &step = notes[i][curIdx[i]];
+        bool any = false;
+        for (uint8_t n = 0; n < step.count_; ++n) {
+            any |= step.notes[n].remove_;
+        }
+        if (!any) {
+            return;
+        }
+        uint8_t w = 0;
+        for (uint8_t n = 0; n < step.count_; ++n) {
+            if (!step.notes[n].remove_) {
+                step.notes[w++] = step.notes[n];
+            }
+        }
+        step.count_ = w;
+        if (w == 0) {
+            notes[i].erase(notes[i].begin() + curIdx[i]);
+            clampCurIdx(i);
+        }
+    }
+
+    void stopStepNotes(size_t track, const NotesInfo &step) {
+        size_t eng = track & 1;
+        for (uint8_t n = 0; n < step.count_; ++n) {
+            int8_t k = step.notes[n].key_;
+            if (!(eng == 0 && k == 28)) {
+                engines_[eng]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
+                    0.f, k, 127.f, trackSource(track)));
+                hw_->queueMidiNote(midi_out_channel_[eng], static_cast<int>(step.notes[n].transpose_nn_ + 60), 127, NoteOff);
+            }
+        }
+    }
+
+    void recordPrevStep(size_t track, const NotesInfo &step) {
+        prev_step_count_[track] = 0;
+        for (uint8_t n = 0; n < step.count_; ++n) {
+            int8_t k = step.notes[n].key_;
+            if (!(!(track & 1) && k == 28) && prev_step_count_[track] < kMaxChordNotes) {
+                prev_step_keys_[track][prev_step_count_[track]++] = k;
+            }
+        }
+    }
+
+    bool sharesKeyWithPrev(size_t track, const NotesInfo &step) const {
+        for (uint8_t n = 0; n < step.count_; ++n) {
+            if (!(track & 1) && step.notes[n].key_ == 28) {
+                continue;
+            }
+            for (uint8_t p = 0; p < prev_step_count_[track]; ++p) {
+                if (step.notes[n].key_ == prev_step_keys_[track][p]) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    void captureCurrentStep(size_t track, NotesInfo &out) {
+        if (notes[track].empty() || curIdx[track] < 0 || curIdx[track] >= static_cast<int16_t>(notes[track].size())) {
+            out.count_ = 0;
+            return;
+        }
+        out = notes[track][curIdx[track]];
     }
 
     void getNewIdx(bool getFirstElement, size_t i) {
@@ -959,6 +1146,12 @@ class ArpeggiatorSequencer {
 
     size_t peekNextNote() {
         int32_t next_note = 0;
+        if (notes[engine_type_].empty()) {
+            return 0;
+        }
+        if (curIdx[engine_type_] < 0 || curIdx[engine_type_] >= static_cast<int16_t>(notes[engine_type_].size())) {
+            curIdx[engine_type_] = 0;
+        }
         switch (pattern_[engine_type_]) {
             case SEQUENCE: {
                 next_note = curIdx[engine_type_] + 1;
@@ -1000,7 +1193,7 @@ class ArpeggiatorSequencer {
             }
             break;
             case ARP_RANDOM: {
-                
+
             }
             break;
         }
@@ -1014,43 +1207,38 @@ class ArpeggiatorSequencer {
         }
     }
 
-    void addKey(KeyRequest req) {
-        NoteInfo info_;
-        info_.key_ = req.key_;
-        info_.order_ = next_order_[engine_type_]++;
-        info_.transpose_nn_ = req.transpose_nn_;
-        info_.key_number_ = keyMap[info_.key_];
-        info_.remove_ = false;
-        notes[engine_type_].push_back(info_);
-    }
-
     void purgeRemovedNotes(size_t eng) {
-        for (size_t i = notes[eng].size(); i-- > 0;) {
-            if (notes[eng][i].remove_) {
-                if (static_cast<int16_t>(i) < curIdx[eng]) {
+        for (size_t s = notes[eng].size(); s-- > 0;) {
+            NotesInfo &step = notes[eng][s];
+            uint8_t w = 0;
+            for (uint8_t n = 0; n < step.count_; ++n) {
+                if (!step.notes[n].remove_) {
+                    step.notes[w++] = step.notes[n];
+                }
+            }
+            step.count_ = w;
+            if (w == 0) {
+                if (static_cast<int16_t>(s) < curIdx[eng]) {
                     curIdx[eng]--;
                 }
-                notes[eng].erase(notes[eng].begin() + i);
+                notes[eng].erase(notes[eng].begin() + s);
             }
         }
-        if (notes[eng].empty()) {
-            curIdx[eng] = 0;
-        }
-        else if (curIdx[eng] >= static_cast<int16_t>(notes[eng].size())) {
-            curIdx[eng] = static_cast<int16_t>(notes[eng].size()) - 1;
-        }
+        clampCurIdx(eng);
     }
 
     void stopAllVoices() {
         for (size_t eng = 0; eng < kNumEngines; ++eng) {
             bool stopped[64] = {false};
-            for (size_t i = 0; i < notes[eng].size(); ++i) {
-                int8_t k = notes[eng][i].key_;
-                if (k >= 0 && k < 64 && !stopped[k] && !(eng == 0 && k == 28)) {
-                    stopped[k] = true;
-                    engines_[eng]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
-                        0.f, k, 127.f));
-                    hw_->queueMidiNote(midi_out_channel_[eng], static_cast<int>(notes[eng][i].transpose_nn_ + 60), 127, NoteOff);
+            for (const auto &step : notes[eng]) {
+                for (uint8_t n = 0; n < step.count_; ++n) {
+                    int8_t k = step.notes[n].key_;
+                    if (k >= 0 && k < 64 && !stopped[k] && !(eng == 0 && k == 28)) {
+                        stopped[k] = true;
+                        engines_[eng]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
+                            0.f, k, 127.f));
+                        hw_->queueMidiNote(midi_out_channel_[eng], static_cast<int>(step.notes[n].transpose_nn_ + 60), 127, NoteOff);
+                    }
                 }
             }
         }
@@ -1059,31 +1247,64 @@ class ArpeggiatorSequencer {
     void stopEngineVoices(size_t track) {
         size_t eng = track & 1;
         bool stopped[64] = {false};
-        for (size_t i = 0; i < notes[track].size(); ++i) {
-            int8_t k = notes[track][i].key_;
-            if (k >= 0 && k < 64 && !stopped[k] && !(eng == 0 && k == 28)) {
-                stopped[k] = true;
-                engines_[eng]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
-                    0.f, k, 127.f, trackSource(track)));
-                hw_->queueMidiNote(midi_out_channel_[eng], static_cast<int>(notes[track][i].transpose_nn_ + 60), 127, NoteOff);
+        for (const auto &step : notes[track]) {
+            for (uint8_t n = 0; n < step.count_; ++n) {
+                int8_t k = step.notes[n].key_;
+                if (k >= 0 && k < 64 && !stopped[k] && !(eng == 0 && k == 28)) {
+                    stopped[k] = true;
+                    engines_[eng]->request_fifo.PushBack(KeyRequest(KeyRequest::Type::STOP,
+                        0.f, k, 127.f, trackSource(track)));
+                    hw_->queueMidiNote(midi_out_channel_[eng], static_cast<int>(step.notes[n].transpose_nn_ + 60), 127, NoteOff);
+                }
             }
         }
     }
 
+    /** Sequences are short, so a tiny insertion sort beats std::sort here —
+     *  an introsort instantiation over 72-byte steps costs several KB of flash. */
+    template <typename Less>
+    void sortSteps(std::vector<NotesInfo> &v, Less less) {
+        for (size_t i = 1; i < v.size(); ++i) {
+            NotesInfo tmp = v[i];
+            size_t j = i;
+            while (j > 0 && less(tmp, v[j - 1])) {
+                v[j] = v[j - 1];
+                j--;
+            }
+            v[j] = tmp;
+        }
+    }
+
     void sortByKey() {
-        std::sort(notes[engine_type_].begin(), notes[engine_type_].end(), [](const NoteInfo& a, const NoteInfo& b) {
-            if (a.key_number_ != b.key_number_) return a.key_number_ < b.key_number_;
+        sortSteps(notes[engine_type_], [](const NotesInfo& a, const NotesInfo& b) {
+            auto minKey = [](const NotesInfo& s) {
+                size_t m = 99;
+                for (uint8_t n = 0; n < s.count_; ++n) {
+                    size_t kn = (s.notes[n].key_ >= 0 && s.notes[n].key_ < 32)
+                        ? keyMap[s.notes[n].key_] : 99;
+                    if (kn < m) {
+                        m = kn;
+                    }
+                }
+                return m;
+            };
+            size_t ka = minKey(a);
+            size_t kb = minKey(b);
+            if (ka != kb) return ka < kb;
             return a.order_ < b.order_;
         });
     }
 
-    
-    NoteInfo tempNote[kNumSeqTracks];
-    NoteInfo patternSwitchNote[kNumSeqTracks];
+
+    NotesInfo temp_step_[kNumSeqTracks];
+    NotesInfo pattern_switch_step_[kNumSeqTracks];
+    NotesInfo deferred_step_[kNumSeqTracks];
     int16_t curIdx[kNumSeqTracks];
     int8_t restIdx[kNumSeqTracks];
     uint32_t next_order_[kNumSeqTracks];
-    int8_t prev_played_key_[kNumSeqTracks];
+    int8_t prev_step_keys_[kNumSeqTracks][kMaxChordNotes];
+    uint8_t prev_step_count_[kNumSeqTracks];
+    uint8_t entry_held_[kNumSeqTracks];
     uint8_t pattern_[kNumSeqTracks], rest_pattern_[kNumSeqTracks];
     BaseEngine **engines_;
     clockManager *clock_manager_;
@@ -1114,7 +1335,6 @@ class ArpeggiatorSequencer {
     bool just_set_latch_;
 
     float randomness_[kNumSeqTracks];
-    float out_pitch_[kNumSeqTracks];
 
     bool left_lights_;
 };
