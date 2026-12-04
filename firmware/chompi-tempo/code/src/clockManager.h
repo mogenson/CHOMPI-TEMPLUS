@@ -37,6 +37,13 @@ constexpr ClockDivMapping freeDivs[] = {
 
 constexpr uint32_t tapTempoTimeout = 750; // period between 160BPM notes
 
+/** Tempo range (in the 2x tempo units used internally: 320 = 160 BPM). */
+constexpr uint32_t kMinTempo = 80;
+constexpr uint32_t kMaxTempo = 480;
+// The 16-bit clock timer at its 1 MHz tick floors out at ~76.4 tempo units
+// (65536 ticks / 1 MHz -> 15.26 Hz -> * 60 / 12), so the min must stay above it.
+static_assert(kMinTempo > 76.4f, "kMinTempo must stay above the 16-bit timer floor (~76.4)");
+
 class clockManager {
 
     public:
@@ -169,11 +176,11 @@ class clockManager {
 
     void changeTempo(int turns) {
         current_tempo += turns;
-        if (current_tempo > 480) {
-            current_tempo = 480;
+        if (current_tempo > kMaxTempo) {
+            current_tempo = kMaxTempo;
         }
-        else if (current_tempo < 160) {
-            current_tempo = 160;
+        else if (current_tempo < kMinTempo) {
+            current_tempo = kMinTempo;
         }
 
         intervalUsFree = 60000000 / current_tempo;
@@ -329,11 +336,11 @@ class clockManager {
         }
         else {
             current_tempo = static_cast<uint32_t>(120000.f / (now - tapTempoTimer)); // 2 beats per tap interval
-            current_tempo = current_tempo > 480 ? 480 : current_tempo;
+            current_tempo = current_tempo > kMaxTempo ? kMaxTempo : current_tempo;
 
             changeTempo(0);
 
-            ret = static_cast<float>(current_tempo - 160) / 320.f;
+            ret = static_cast<float>(current_tempo - kMinTempo) / static_cast<float>(kMaxTempo - kMinTempo);
         }
         tapTempoTimer = now;
         return ret;

@@ -781,7 +781,7 @@ namespace chompi
                 enc_values[page][encoderID] = turns / 127.f;
                 if (encoderID == 4) {
                     //Set tempo
-                    size_t tempo = 160 + enc_values[0][4] * 320;
+                    size_t tempo = kMinTempo + enc_values[0][4] * (kMaxTempo - kMinTempo);
                     clock_manager_->setTempo(tempo);
                     return true;
                 }
