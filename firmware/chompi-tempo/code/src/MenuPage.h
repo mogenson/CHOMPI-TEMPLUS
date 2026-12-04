@@ -1476,10 +1476,12 @@ namespace chompi
                 stopSecondaryState();
             }
             arpSeq_->stopForBankSwitch(eng);
-            for (size_t i = 0; i < NUM_VOICES; ++i) {
-                float nn = engines_[eng]->chokeVoice(i);
-                if (nn != -99.f) {
-                    hw_->queueMidiNote(midi_channel[eng], static_cast<int>(nn + 60), 127, NoteOff);
+            for (size_t e = 0; e < kNumEngines; ++e) {
+                for (size_t i = 0; i < NUM_VOICES; ++i) {
+                    float nn = engines_[e]->chokeVoice(i);
+                    if (nn != -99.f) {
+                        hw_->queueMidiNote(midi_channel[e], static_cast<int>(nn + 60), 127, NoteOff);
+                    }
                 }
             }
             engines_[eng]->setBankLoading(true);

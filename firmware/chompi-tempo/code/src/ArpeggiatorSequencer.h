@@ -732,27 +732,27 @@ class ArpeggiatorSequencer {
     }
 
     void stopForBankSwitch(size_t eng) {
-        if (eng >= kNumEngines) {
-            return;
+        bool was_playing = play_[0] || play_[1] || sustainMode_[0] || sustainMode_[1];
+        for (size_t e = 0; e < kNumEngines; ++e) {
+            play_[e] = false;
+            if (sustainMode_[e]) {
+                stopEngineVoices(e);
+                sustainMode_[e] = false;
+            }
+            else {
+                stopVoice(e);
+            }
+            purgeRemovedNotes(e);
+            resetEntryTracking(e);
+            clock_edge_[e] = false;
+            deferring_trig_[e] = false;
+            just_swapped_sequence_[e] = false;
+            just_changed_pattern_[e] = false;
+            skip_next_note_[e] = false;
         }
-        bool was_playing = play_[eng] || sustainMode_[eng];
-        play_[eng] = false;
-        if (sustainMode_[eng]) {
-            stopEngineVoices(eng);
-            sustainMode_[eng] = false;
-        }
-        else {
-            stopVoice(eng);
-        }
-        purgeRemovedNotes(eng);
-        resetEntryTracking(eng);
-        clock_edge_[eng] = false;
-        deferring_trig_[eng] = false;
-        just_swapped_sequence_[eng] = false;
-        just_changed_pattern_[eng] = false;
-        skip_next_note_[eng] = false;
-        if (was_playing && !play_[0] && !play_[1] && clock_manager_->getClockMode() == FREE && transport_out_) {
-            hw_->queueMidiTransport(midi_out_channel_[eng], false);
+        if (was_playing && clock_manager_->getClockMode() == FREE && transport_out_) {
+            size_t ch_eng = (eng < kNumEngines) ? eng : engine_type_;
+            hw_->queueMidiTransport(midi_out_channel_[ch_eng], false);
         }
     }
 
