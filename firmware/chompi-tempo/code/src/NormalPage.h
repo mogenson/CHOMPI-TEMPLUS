@@ -531,6 +531,9 @@ namespace chompi
                 return false;
 
             bool rising = numberOfPresses == 1;
+            if ((engines_[0]->isBankLoading() || engines_[1]->isBankLoading()) && rising) {
+                return true;
+            }
             switch (buttonID)
             {
             // NO CONNECT, SKIP THESE

@@ -197,6 +197,8 @@ namespace chompi
             }
 
 
+            bool bank_loading = sManager_->isBankLoading(0) || sManager_->isBankLoading(1);
+
             for (int i = 0; i < static_cast<int>(Hardware::SwId::SR_LAST); i++)
             {
                 if (i == ENC_5_SW)
@@ -217,7 +219,7 @@ namespace chompi
                     }
                     event_queue.AddButtonReleased(i);
                 }
-                else if (hw_->button_sr.RisingEdge(i))
+                else if (hw_->button_sr.RisingEdge(i) && !bank_loading)
                 {
                     // chompi key changes page to MenuPage
                     if (i == static_cast<int>(Hardware::SwId::KEY_26)
@@ -236,7 +238,7 @@ namespace chompi
 
             if (hw_->enc[4].FallingEdge())
                 event_queue.AddButtonReleased(ENC_5_SW);
-            else if (hw_->enc[4].RisingEdge())
+            else if (hw_->enc[4].RisingEdge() && !bank_loading)
                 event_queue.AddButtonPressed(ENC_5_SW, 1);
 
             for (int i = 0; i < static_cast<int>(Hardware::EncoderId::ENC_LAST); i++)

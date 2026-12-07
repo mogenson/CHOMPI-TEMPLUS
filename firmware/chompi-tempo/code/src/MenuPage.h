@@ -793,19 +793,31 @@ namespace chompi
         {
             if(isRetriggering)
                 return true;
+
+            bool rising = numberOfPresses == 1;
             if (sManager_->isBankLoading(0) || sManager_->isBankLoading(1)) {
-                if (buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_26)) {
-                    chompi_key_pressed = numberOfPresses == 1;
-                    if (numberOfPresses != 1) {
+                if (!rising) {
+                    if (buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_26)) {
+                        chompi_key_pressed = false;
                         key21_held_ = false;
                         key22_held_ = false;
+                    }
+                    else if (buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_21)) {
+                        key21_held_ = false;
+                        copy_pressed = false;
+                    }
+                    else if (buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_22)) {
+                        key22_held_ = false;
+                        copy_pressed = false;
+                    }
+                    else if (buttonID == ENC_5_SW) {
+                        transport_pressed = false;
                     }
                     return false;
                 }
                 return true;
             }
 
-            bool rising = numberOfPresses == 1;
             switch (buttonID)
             {
             // NO CONNECT, SKIP THESE
@@ -1289,6 +1301,7 @@ namespace chompi
         { 
             if(
                 !sManager_->isBankLoading(0) && !sManager_->isBankLoading(1)
+                && queued_bank_[0] < 0 && queued_bank_[1] < 0
                 && System::GetNow() >= bank_flash_end_time_
                 && System::GetNow() - blink_startt > 1000                              // animation done AND
                 && ((preset_mode == PresetMode::SAVING)    // (finished saving OR
@@ -1471,6 +1484,18 @@ namespace chompi
         }
 
         void startBankSwitch(size_t eng, uint8_t new_bank) {
+            if (eng >= kNumEngines) {
+                return;
+            }
+            if (sManager_->isBankLoading(0) || sManager_->isBankLoading(1)) {
+                if (eng != 0 && sManager_->isBankLoading(0)) {
+                    queued_bank_[eng] = static_cast<int8_t>(new_bank);
+                }
+                else if (eng != 1 && sManager_->isBankLoading(1)) {
+                    queued_bank_[eng] = static_cast<int8_t>(new_bank);
+                }
+                return;
+            }
             // bank switch exits dual-state playback
             if (state_->isDualState()) {
                 stopSecondaryState();
@@ -1510,6 +1535,14 @@ namespace chompi
             }
             else {
                 SetVoiceSlot(first_slot);
+            }
+            for (size_t next = 0; next < kNumEngines; ++next) {
+                if (queued_bank_[next] >= 0) {
+                    uint8_t next_bank = static_cast<uint8_t>(queued_bank_[next]);
+                    queued_bank_[next] = -1;
+                    startBankSwitch(next, next_bank);
+                    return;
+                }
             }
             bank_flash_end_time_ = System::GetNow() + 400;
         }
@@ -1581,6 +1614,7 @@ namespace chompi
         uint8_t cs_bank = kSlotNone;
         uint8_t cs_engine = kSlotNone;
         uint8_t pending_slot_[2] = {kSlotNone, kSlotNone};
+        int8_t queued_bank_[2] = {-1, -1};
         uint32_t bank_flash_end_time_ = 0;
         bool switch_state;
 

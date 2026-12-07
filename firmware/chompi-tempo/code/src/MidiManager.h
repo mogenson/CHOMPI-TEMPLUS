@@ -45,6 +45,7 @@ class MidiManager {
         daisy::MidiEvent event;
         while(GetMidi(event))
         {
+            bool bank_loading = engines_[0]->isBankLoading() || engines_[1]->isBankLoading();
             // only accept input on channel 1, but transport is global
             if (event.type == daisy::MidiMessageType::SystemRealTime)
             {
@@ -54,7 +55,7 @@ class MidiManager {
                     }
                 }
                 else if (event.srt_type == daisy::SystemRealTimeType::Start) {
-                    if (clock_manager_->getClockMode() == SYNC && transport_in) {
+                    if (!bank_loading && clock_manager_->getClockMode() == SYNC && transport_in) {
                         arpSeq_->setPlayTransport(true);
                         clock_manager_->setNow(0);
                         clock_manager_->setNow(1);
@@ -74,6 +75,9 @@ class MidiManager {
                 {
                     case NoteOn:
                     {
+                        if (bank_loading) {
+                            break;
+                        }
                         int key = event.data[0];
                         key -= 24;
                         if (key > 48|| key < 0)

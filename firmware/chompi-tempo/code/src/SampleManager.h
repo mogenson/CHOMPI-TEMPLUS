@@ -184,7 +184,7 @@ class sampleManager {
     }
 
     void switchBank(size_t engine, uint8_t bank) {
-        if (engine >= 2 || bank >= kMaxBanks) {
+        if (engine >= 2 || bank >= kMaxBanks || bank_loading_[0] || bank_loading_[1]) {
             return;
         }
         uint8_t old_bank = active_bank_[engine];
