@@ -96,6 +96,8 @@ class fxEngine {
             ApplyMicMonitor(in, wetPtr, size, &monitor[0][0]);
         }
 
+        const bool bank_loading = sample_manager_->isBankLoading(0) || sample_manager_->isBankLoading(1);
+
         float delay_l = 0.f;
         float delay_r = 0.f;
 
@@ -112,17 +114,23 @@ class fxEngine {
             dry_buffer_[0][i] += chroma_buff[0][i] * chroma_dry_amt_ + slice_buff[0][i] * slice_dry_amt_;
             dry_buffer_[1][i] += chroma_buff[1][i] * chroma_dry_amt_ + slice_buff[1][i] * slice_dry_amt_;
 
-            delay_->write(wet_buffer_[0][i], wet_buffer_[1][i]);
-            delay_->read(&delay_l, &delay_r);
+            if (!bank_loading) {
+                delay_->write(wet_buffer_[0][i], wet_buffer_[1][i]);
+                delay_->read(&delay_l, &delay_r);
 
-            reverb_->SetAmount(reverb_amt_ * reverb_amt_ * .8f);
-            reverb_->SetTime(reverb_amt_);
-            reverb_->SetLowpass(reverb_amt_ * .55f + .4f);
-            reverb_->SetDiffusion(reverb_amt_ * .6f);
+                reverb_->SetAmount(reverb_amt_ * reverb_amt_ * .8f);
+                reverb_->SetTime(reverb_amt_);
+                reverb_->SetLowpass(reverb_amt_ * .55f + .4f);
+                reverb_->SetDiffusion(reverb_amt_ * .6f);
 
-            delay_l += wet_buffer_[0][i] * reverb_boost_;
-            delay_r += wet_buffer_[1][i] * reverb_boost_;
-            reverb_->Process(&delay_l, &delay_r);
+                delay_l += wet_buffer_[0][i] * reverb_boost_;
+                delay_r += wet_buffer_[1][i] * reverb_boost_;
+                reverb_->Process(&delay_l, &delay_r);
+            }
+            else {
+                delay_l = 0.f;
+                delay_r = 0.f;
+            }
 
             comp_.Process(&delay_l, &delay_r, &dry_buffer_[0][i], &dry_buffer_[1][i]);
 
@@ -352,6 +360,10 @@ class fxEngine {
 
     void toggleGranularFreeze() {
         delay_->toggleBufferLock();
+    }
+
+    void chokeGranular() {
+        delay_->choke();
     }
 
     void setBufferFreeze(bool t) {

@@ -23,11 +23,30 @@ class OptionsManager
         buffer[len + app_len] = '\0';
     }
 
+    void AppendOption(const char* name, const char* val_str, bool first = false)
+    {
+        char append[80];
+        sprintf(append, "%s\n\t\t{\n\t\t\t\"name\": \"%s\",\n\t\t\t\"value\": %s", first ? "" : "\n\t\t},", name, val_str);
+        StrAppend(opt_file, append);
+    }
+
+    void AppendBoolOption(const char* name, bool val, bool first = false)
+    {
+        AppendOption(name, val ? "true" : "false", first);
+    }
+
+    void AppendIntOption(const char* name, int val)
+    {
+        char num[16];
+        sprintf(num, "%d", val);
+        AppendOption(name, num);
+    }
+
     /** Init with defaults,
         open the file and parse, if valid overriding defaults,
         write a new file no matter what
     */
-    void Init()
+    void __attribute__((optimize("-Os"))) Init()
     {
         // fill in defaults
         record_latch = false;
@@ -41,6 +60,7 @@ class OptionsManager
         midi_cc_out = true;
         transport_type = 0;
         delay_mute = false;
+        use_granular_delay2 = false;
 
         /** TODO: make sure the open settings are correct */
         const char fname[32] = "options.json";
@@ -62,86 +82,27 @@ class OptionsManager
     /** Write a JSON file with whatever settings we have store locally
         These might be defaults, or whatever we parsed from the file most recently
     */
-    void WriteFile()
+    void __attribute__((optimize("-Os"))) WriteFile()
     {
         // header
         std::fill_n(opt_file, kOptFileSize, '\0');
-        strcpy(opt_file, "{\n\t\"chompi\": [\n\t\t{\n\t\t\t\"name\": \"Record Latch\",\n\t\t\t\"value\": ");
+        strcpy(opt_file, "{\n\t\"chompi\": [");
 
-        // rec latch
-        char append[72];
-        sprintf(append, "%s", record_latch ? "true" : "false");
-        StrAppend(opt_file, append);
-
-        // midi in channel
-        sprintf(append, "\n\t\t},\n\t\t{\n\t\t\t\"name\": \"Midi In Channel\",\n\t\t\t\"value\": ");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "%d", midi_ch_in + 1);
-        StrAppend(opt_file, append);
-
-        // midi out channels
-        sprintf(append, "\n\t\t},\n\t\t{\n\t\t\t\"name\": \"Midi Out Channel Chromatic\",\n\t\t\t\"value\": ");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "%d", int(midi_ch_out_chroma + 1));
-        StrAppend(opt_file, append);
-
-        sprintf(append, "\n\t\t},\n\t\t{\n\t\t\t\"name\": \"Midi Out Channel Slice\",\n\t\t\t\"value\": ");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "%d", int(midi_ch_out_slice + 1));
-        StrAppend(opt_file, append);
-
-        // midi clock out toggle
-        sprintf(append, "\n\t\t},\n\t\t{\n\t\t\t\"name\": \"MIDI Clock Out\",\n\t\t\t\"value\": ");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "%s", midi_clock_out ? "true" : "false");
-        StrAppend(opt_file, append);
-
-        // Monitor Position
-        sprintf(append, "\n\t\t},\n\t\t{\n\t\t\t\"name\": \"Monitor Position\",\n\t\t\t\"value\": ");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "%d", int(monitor_position + 1));
-        StrAppend(opt_file, append);
-
-        // Pitch Shift Quantization. true == quant in shift menu (default), false == quant in normal menu
-        sprintf(append, "\n\t\t},\n\t\t{\n\t\t\t\"name\": \"Pitch Quantize In Shift Menu\",\n\t\t\t\"value\": ");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "%s", pitch_shift_quantization ? "true" : "false");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "\n\t\t},\n\t\t{\n\t\t\t\"name\": \"MIDI CC In\",\n\t\t\t\"value\": ");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "%s", midi_cc_in ? "true" : "false");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "\n\t\t},\n\t\t{\n\t\t\t\"name\": \"MIDI CC Out\",\n\t\t\t\"value\": ");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "%s", midi_cc_out ? "true" : "false");
-        StrAppend(opt_file, append);
-
-        // Transport Behavior
-        sprintf(append, "\n\t\t},\n\t\t{\n\t\t\t\"name\": \"Midi Start-Stop Message Behavior\",\n\t\t\t\"value\": ");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "%d", int(transport_type + 1));
-        StrAppend(opt_file, append);
-
-        sprintf(append, "\n\t\t},\n\t\t{\n\t\t\t\"name\": \"Delay Buffer Unfreeze Mute\",\n\t\t\t\"value\": ");
-        StrAppend(opt_file, append);
-
-        sprintf(append, "%s", delay_mute ? "true" : "false");
-        StrAppend(opt_file, append);
+        AppendBoolOption("Record Latch", record_latch, true);
+        AppendIntOption("Midi In Channel", midi_ch_in + 1);
+        AppendIntOption("Midi Out Channel Chromatic", int(midi_ch_out_chroma + 1));
+        AppendIntOption("Midi Out Channel Slice", int(midi_ch_out_slice + 1));
+        AppendBoolOption("MIDI Clock Out", midi_clock_out);
+        AppendIntOption("Monitor Position", int(monitor_position + 1));
+        AppendBoolOption("Pitch Quantize In Shift Menu", pitch_shift_quantization);
+        AppendBoolOption("MIDI CC In", midi_cc_in);
+        AppendBoolOption("MIDI CC Out", midi_cc_out);
+        AppendIntOption("Midi Start-Stop Message Behavior", int(transport_type + 1));
+        AppendBoolOption("Delay Buffer Unfreeze Mute", delay_mute);
+        AppendBoolOption("Use Granular Delay 2", use_granular_delay2);
 
         // footer
-        sprintf(append, "\n\t\t}\n\t]\n}");
-        StrAppend(opt_file, append);
+        StrAppend(opt_file, const_cast<char*>("\n\t\t}\n\t]\n}"));
 
         // write the file
         UINT bw = 0;
@@ -153,7 +114,7 @@ class OptionsManager
     }
 
     /** loads the JSON file, storing in name/value pairs for all keys */
-    void Parse()
+    void __attribute__((optimize("-Os"))) Parse()
     {
         JSONStatus_t json_res;
 
@@ -174,6 +135,8 @@ class OptionsManager
                 sprintf(query, "chompi[%d].name", i);
                 json_res = JSON_Search(
                     opt_file, len, query, strlen(query), &value, &value_len);
+                if(json_res != JSONSuccess)
+                    continue;
                 char save = value[value_len];
                 value[value_len] = '\0';
 
@@ -201,10 +164,12 @@ class OptionsManager
                     field = 9;
                 if(strcmp(value, "Delay Buffer Unfreeze Mute") == 0 && json_res == JSONSuccess)
                     field = 10;
+                if(strcmp(value, "Use Granular Delay 2") == 0 && json_res == JSONSuccess)
+                    field = 11;
 
                 value[value_len] = save;
 
-                if(field == 0 || field == 4 || field == 6 || field == 7 || field == 8 || field == 10)
+                if(field == 0 || field == 4 || field == 6 || field == 7 || field == 8 || field == 10 || field == 11)
                 {
                     sprintf(query, "chompi[%d].value", i);
                     json_res = JSON_Search(
@@ -224,6 +189,8 @@ class OptionsManager
                         midi_cc_out = false;
                     else if(strcmp(value, "true") == 0 && json_res == JSONSuccess && field == 10)
                         delay_mute = true;
+                    else if(strcmp(value, "true") == 0 && json_res == JSONSuccess && field == 11)
+                        use_granular_delay2 = true;
 
                     value[value_len] = save;
                 }
@@ -273,6 +240,7 @@ class OptionsManager
     bool midi_cc_out;
     uint8_t transport_type;
     bool delay_mute;
+    bool use_granular_delay2;
     
     /**
     * if true, the shift menu is quantized, and normal is not.
@@ -284,7 +252,7 @@ class OptionsManager
         FIL fptr_opt;
 
         static const size_t kOptFileSize = 4096;
-        static const size_t kNumOptions = 11;
+        static const size_t kNumOptions = 12;
         char opt_file[kOptFileSize];
 };
 } // namespace chompi

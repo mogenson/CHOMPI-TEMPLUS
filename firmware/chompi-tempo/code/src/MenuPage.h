@@ -77,7 +77,7 @@ namespace chompi
             InitStatesFromDefault();
         }
 
-        void Draw(const daisy::UiCanvasDescriptor &canvasDescriptor) override
+        void __attribute__((optimize("-Os"))) Draw(const daisy::UiCanvasDescriptor &canvasDescriptor) override
         {
             /** PTH leds */
             float r, g, b;
@@ -787,7 +787,7 @@ namespace chompi
             engines_[mode]->setSustain(sustain);
         }
 
-        bool OnButton(uint16_t buttonID,
+        bool __attribute__((optimize("-Os"))) OnButton(uint16_t buttonID,
                 uint8_t numberOfPresses,
                 bool isRetriggering) override
         {
@@ -1501,6 +1501,7 @@ namespace chompi
                 stopSecondaryState();
             }
             arpSeq_->stopForBankSwitch(eng);
+            fx_->chokeGranular();
             for (size_t e = 0; e < kNumEngines; ++e) {
                 for (size_t i = 0; i < NUM_VOICES; ++i) {
                     float nn = engines_[e]->chokeVoice(i);

@@ -396,7 +396,7 @@ int main(void)
 
     reverb.Init(hw.seed.AudioSampleRate());
     fx.Init(&sManager, hw.seed.AudioSampleRate(), &delay, &reverb, options.monitor_position);
-    delay.Init(granularBuffer, frozenBuffer, kBufferSize, &cManager, options.delay_mute);
+    delay.Init(granularBuffer, frozenBuffer, kBufferSize, &cManager, options.delay_mute, options.use_granular_delay2);
     sManager.Init(sample_ram_start, &file_manager, hw.seed.AudioSampleRate());
     for (size_t i = 0; i < kNumEngines; ++i) {
         engines[i]->Init(&sManager, hw.seed.AudioSampleRate());
