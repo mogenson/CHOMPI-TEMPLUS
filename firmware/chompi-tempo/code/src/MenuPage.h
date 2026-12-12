@@ -112,6 +112,25 @@ namespace chompi
                 transport_blinking = true;
             }
 
+            if (now - fx_delay_blink > 125 && fx_delay_blinking) {
+                fx_delay_blink_state = !fx_delay_blink_state;
+                fx_delay_blink = now;
+                if (now - fx_delay_blink_timer > 500) {
+                    fx_delay_blink_state = false;
+                    fx_delay_blinking = false;
+                }
+            }
+
+            if (now - fx_timer > 1000 && fx_pressed) {
+                fx_pressed = false;
+                fx_reset = false;
+                fx_->toggleDelayType();
+                fx_->setGranularFeedback(feedback);
+                fx_delay_blink_state = true;
+                fx_delay_blink = fx_delay_blink_timer = now;
+                fx_delay_blinking = true;
+            }
+
             if (now - copy_time > 1000 && copy_pressed) {
                 StateSaver::State src = state_->getState();
                 saveState(fx_->getEngine(), state_->getState());
@@ -286,7 +305,12 @@ namespace chompi
             if(chompi_key_pressed)
             {
                 // FX
-                if(fx_reset)
+                if (fx_delay_blink_state)
+                {
+                    const float *c = fx_->isDelay2() ? purple : teal;
+                    SetPthLedFloat(4, c[0], c[1], c[2]);
+                }
+                else if(fx_reset)
                 {
                     SetPthLedFloat(4, 1.f, 1.f, 1.f);
                 }
@@ -818,6 +842,10 @@ namespace chompi
                     else if (buttonID == ENC_5_SW) {
                         transport_pressed = false;
                     }
+                    else if (buttonID == static_cast<uint16_t>(Hardware::SwId::ENC_3_SW)) {
+                        fx_pressed = false;
+                        fx_reset = false;
+                    }
                     return false;
                 }
                 return true;
@@ -917,28 +945,36 @@ namespace chompi
 
             case static_cast<uint16_t>(Hardware::SwId::ENC_3_SW): // magic wand
             {
-                fx_reset = rising;
-                if(rising)
-                {
-                    switch (knob_page[3]) {
-                        case 0: {
-                            enc_values[0][3] = enc_defaults[0][3];
-                            fx_->setGranularMain(enc_values[0][3]);
-                            randomness = 0.f;
-                            fx_->setGranularAlt(randomness);
+                if (rising) {
+                    fx_pressed = true;
+                    fx_reset = true;
+                    fx_timer = System::GetNow();
+                }
+                else {
+                    fx_reset = false;
+                    if (fx_pressed) {
+                        fx_pressed = false;
+                        switch (knob_page[3]) {
+                            case 0: {
+                                enc_values[0][3] = enc_defaults[0][3];
+                                fx_->setGranularMain(enc_values[0][3]);
+                                randomness = 0.f;
+                                fx_->setGranularAlt(randomness);
+                            }
+                            break;
+                            case 1: {
+                                enc_values[1][3] = enc_defaults[1][3];
+                                fx_->setGranularMix(enc_values[1][3], fx_->getEngine());
+                                feedback = .3f;
+                                fx_->setGranularFeedback(feedback);
+                            }
+                            break;
                         }
-                        break;
-                        case 1: {
-                            enc_values[1][3] = enc_defaults[1][3];
-                            fx_->setGranularMix(enc_values[1][3], fx_->getEngine());
-                            feedback = .3f;
-                            fx_->setGranularFeedback(feedback);
-                        }
-                        break;
+                        fx_->setBufferFreeze(false);
                     }
-                    fx_->setBufferFreeze(false);
                 }
             }
+            break;
 
             case static_cast<uint16_t>(Hardware::SwId::SW_TOG): // toggle (no longer used, here for safety)
                 break;
@@ -1292,6 +1328,9 @@ namespace chompi
         void OnFocusGained() override
         {
             fx_reset = false;
+            fx_pressed = false;
+            fx_delay_blinking = false;
+            fx_delay_blink_state = false;
             pitch_reset = false;
             chompi_key_pressed = true;
             key21_held_ = false;
@@ -1638,6 +1677,10 @@ namespace chompi
         bool transport_pressed = false;
         uint32_t transport_timer, transport_blink, transport_blink_timer;
         bool transport_blink_state, transport_blinking;
+
+        bool fx_pressed = false;
+        uint32_t fx_timer = 0, fx_delay_blink = 0, fx_delay_blink_timer = 0;
+        bool fx_delay_blink_state = false, fx_delay_blinking = false;
 
         bool chompi_key_pressed = false;
         bool blink_state = true;

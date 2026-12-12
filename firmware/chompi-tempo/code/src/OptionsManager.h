@@ -60,7 +60,6 @@ class OptionsManager
         midi_cc_out = true;
         transport_type = 0;
         delay_mute = false;
-        use_granular_delay2 = false;
 
         /** TODO: make sure the open settings are correct */
         const char fname[32] = "options.json";
@@ -99,7 +98,6 @@ class OptionsManager
         AppendBoolOption("MIDI CC Out", midi_cc_out);
         AppendIntOption("Midi Start-Stop Message Behavior", int(transport_type + 1));
         AppendBoolOption("Delay Buffer Unfreeze Mute", delay_mute);
-        AppendBoolOption("Use Granular Delay 2", use_granular_delay2);
 
         // footer
         StrAppend(opt_file, const_cast<char*>("\n\t\t}\n\t]\n}"));
@@ -164,12 +162,10 @@ class OptionsManager
                     field = 9;
                 if(strcmp(value, "Delay Buffer Unfreeze Mute") == 0 && json_res == JSONSuccess)
                     field = 10;
-                if(strcmp(value, "Use Granular Delay 2") == 0 && json_res == JSONSuccess)
-                    field = 11;
 
                 value[value_len] = save;
 
-                if(field == 0 || field == 4 || field == 6 || field == 7 || field == 8 || field == 10 || field == 11)
+                if(field == 0 || field == 4 || field == 6 || field == 7 || field == 8 || field == 10)
                 {
                     sprintf(query, "chompi[%d].value", i);
                     json_res = JSON_Search(
@@ -189,8 +185,6 @@ class OptionsManager
                         midi_cc_out = false;
                     else if(strcmp(value, "true") == 0 && json_res == JSONSuccess && field == 10)
                         delay_mute = true;
-                    else if(strcmp(value, "true") == 0 && json_res == JSONSuccess && field == 11)
-                        use_granular_delay2 = true;
 
                     value[value_len] = save;
                 }
@@ -240,7 +234,6 @@ class OptionsManager
     bool midi_cc_out;
     uint8_t transport_type;
     bool delay_mute;
-    bool use_granular_delay2;
     
     /**
     * if true, the shift menu is quantized, and normal is not.
@@ -252,7 +245,7 @@ class OptionsManager
         FIL fptr_opt;
 
         static const size_t kOptFileSize = 4096;
-        static const size_t kNumOptions = 12;
+        static const size_t kNumOptions = 11;
         char opt_file[kOptFileSize];
 };
 } // namespace chompi

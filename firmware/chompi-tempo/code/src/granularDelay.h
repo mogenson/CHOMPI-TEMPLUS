@@ -416,7 +416,7 @@ class granularDelay {
 
         clock_manager_ = clock_manager;
         use_delay2_ = use_delay2;
-        delay_mute_option_ = use_delay2_ ? false : mute_option;
+        delay_mute_option_ = mute_option;
 
         write_head_ = 0;
         delay_samples_ = delay_samples_target_ = 72000.f;
@@ -1042,6 +1042,30 @@ class granularDelay {
         myVoices[1].fading_in_ = false;
         myVoices[1].fading_out_ = false;
         myVoices[1].curEvent = myVoices[1].nextEvent = delayVoice::NONE;
+    }
+
+    bool __attribute__((noinline, optimize("-Os"))) toggleDelayType() {
+        use_delay2_ = !use_delay2_;
+        choke();
+        lock_buffer_ = false;
+        div_crossfade_ = false;
+        crossfading_down_ = false;
+        crossfading_up_ = false;
+        if (use_delay2_) {
+            for (size_t i = 0; i < kMaxGrains; ++i) {
+                myGrains[i].Init(buffer_, buffer_size_);
+            }
+        }
+        for (size_t i = 0; i < 2; ++i) {
+            myVoices[i].Init(buffer_, buffer_size_, use_delay2_);
+        }
+        myVoices[0].active_ = true;
+        setMainControl(knob_position_);
+        return use_delay2_;
+    }
+
+    bool isDelay2() const {
+        return use_delay2_;
     }
 
     Grain myGrains[kMaxGrains];

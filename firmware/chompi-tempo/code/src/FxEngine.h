@@ -376,6 +376,14 @@ class fxEngine {
         delay_->choke();
     }
 
+    bool toggleDelayType() {
+        return delay_->toggleDelayType();
+    }
+
+    bool isDelay2() const {
+        return delay_->isDelay2();
+    }
+
     void setBufferFreeze(bool t) {
         delay_->setBufferLock(t);
     }
