@@ -1380,6 +1380,52 @@ namespace chompi
             }
         }
 
+        void InitBootSamples() {
+            size_t fg = fx_->getEngine();
+            for (size_t eng = 0; eng < kNumEngines; ++eng) {
+                size_t slot_idx = sManager_->getRandomValidSlot(eng);
+                if (eng == fg) {
+                    SetVoiceSlot(slot_idx);
+                    saveState(eng, StateSaver::State::A);
+                    saveState(eng, StateSaver::State::B);
+                }
+                else {
+                    engines_[eng]->setSample(slot_idx);
+                    size_t bank = sManager_->getActiveBank(eng);
+                    SavedState bgState = *state_->Recall(eng * 2);
+                    bgState.bank = static_cast<uint8_t>(bank);
+                    bgState.sample_slot = engines_[eng]->getVoiceSlot();
+                    if (slot_idx != 14) {
+                        bgState.enc_values[0][0] = presets_->GetValue(eng, bank, slot_idx, 0);
+                        bgState.enc_values[1][0] = presets_->GetValue(eng, bank, slot_idx, 1);
+                        bgState.filter           = presets_->GetValue(eng, bank, slot_idx, 2);
+                        bgState.enc_values[0][1] = presets_->GetValue(eng, bank, slot_idx, 3);
+                        bgState.enc_values[1][1] = presets_->GetValue(eng, bank, slot_idx, 4);
+                        bgState.enc_values[0][2] = presets_->GetValue(eng, bank, slot_idx, 5);
+                        bgState.enc_values[1][2] = presets_->GetValue(eng, bank, slot_idx, 6);
+                        bgState.pan              = presets_->GetValue(eng, bank, slot_idx, 7);
+                        bgState.redux            = presets_->GetValue(eng, bank, slot_idx, 8);
+                        bgState.loop             = presets_->GetValue(eng, bank, slot_idx, 9);
+                        bgState.sustain          = presets_->GetValue(eng, bank, slot_idx, 10);
+
+                        engines_[eng]->setGlobalPitchFree(bgState.enc_values[0][0]);
+                        engines_[eng]->setSampleVolume(bgState.enc_values[1][0]);
+                        engines_[eng]->setMasterCutoff(bgState.filter);
+                        engines_[eng]->setStartPoint(bgState.enc_values[0][1]);
+                        engines_[eng]->setAttack(bgState.enc_values[1][1]);
+                        engines_[eng]->setEndPoint(bgState.enc_values[0][2]);
+                        engines_[eng]->setRelease(bgState.enc_values[1][2]);
+                        engines_[eng]->setPan(bgState.pan);
+                        engines_[eng]->setSampleReducer(bgState.redux);
+                        engines_[eng]->setLoop(bgState.loop);
+                        engines_[eng]->setSustain(bgState.sustain);
+                    }
+                    state_->Save(eng * 2, &bgState, nullptr);
+                    state_->Save(eng * 2 + 1, &bgState, nullptr);
+                }
+            }
+        }
+
         void saveState(size_t eng, StateSaver::State st) __attribute__((optimize("-O0"))) {
             SavedState myState;
             for (size_t page = 0; page < 2; ++page) {

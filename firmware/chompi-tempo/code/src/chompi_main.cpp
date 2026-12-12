@@ -305,9 +305,7 @@ void MainLoop(void* data)
             if (!sManager.isValidSample(15, 0)) {
                 //sManager.fillDefaultSample(hw.seed.AudioSampleRate());
             }
-            for (size_t i = 0; i < kNumEngines; ++i) {
-                engines[i]->setSample(14);
-            }
+            ui.InitBootSamples();
             loading_screen_time = System::GetNow();
         }
     }

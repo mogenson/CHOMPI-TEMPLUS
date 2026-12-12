@@ -163,7 +163,50 @@ class sampleManager {
         }
     }
 
+    void selectRandomBanks() {
+        for (size_t eng = 0; eng < 2; ++eng) {
+            uint8_t valid_banks[kMaxBanks];
+            size_t count = 0;
+            for (size_t bank = 0; bank < kMaxBanks; ++bank) {
+                for (size_t s = 0; s < MAX_SLOTS; ++s) {
+                    if (!loadedSamples[eng][bank][s].name.empty()) {
+                        valid_banks[count++] = static_cast<uint8_t>(bank);
+                        break;
+                    }
+                }
+            }
+            uint8_t chosen = count > 0 ? valid_banks[daisy::Random::GetValue() % count] : 0;
+            active_bank_[eng] = chosen;
+            for (size_t bank = 0; bank < kMaxBanks; ++bank) {
+                for (size_t s = 0; s < MAX_SLOTS; ++s) {
+                    if (!loadedSamples[eng][bank][s].name.empty()) {
+                        loadedSamples[eng][bank][s].status = (bank == chosen) ? SampleStatus::LOADING : SampleStatus::UNLOADED;
+                    }
+                }
+            }
+        }
+    }
+
+    size_t getRandomValidSlot(size_t engine) const {
+        if (engine >= 2) {
+            return 14;
+        }
+        size_t valid_slots[MAX_SLOTS];
+        size_t count = 0;
+        uint8_t bank = active_bank_[engine];
+        for (size_t s = 1; s <= MAX_SLOTS; ++s) {
+            if (isValidSampleInBank(s, engine, bank)) {
+                valid_slots[count++] = s - 1;
+            }
+        }
+        if (count == 0) {
+            return 14;
+        }
+        return valid_slots[daisy::Random::GetValue() % count];
+    }
+
     void loadFileData() {
+        selectRandomBanks();
         queueBankLoad(0, active_bank_[0]);
         queueBankLoad(1, active_bank_[1]);
 

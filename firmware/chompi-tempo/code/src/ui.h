@@ -140,6 +140,11 @@ namespace chompi
             ui.ClosePage(boot_page_);
         }
 
+        void InitBootSamples()
+        {
+            menu_page_.InitBootSamples();
+        }
+
         bool key_cc[2];
 
         inline bool GetToggleState() { return toggle_state; }
