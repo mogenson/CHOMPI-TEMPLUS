@@ -468,7 +468,12 @@ namespace chompi
             SetSmtLedFloat(2, 0.f, 0.f, 0.f);
             SetSmtLedFloat(3, 0.f, 0.f, 0.f);
             SetSmtLedFloat(4, 0.f, 0.f, 0.f);
-            SetSmtLedFloat(led_sel, pink[0], .7f * pink[1], .7f * pink[2]);
+            if (led_sel == 4 && fx_->getResampleOverdub()) {
+                SetSmtLedFloat(4, med_blue[0], med_blue[1], med_blue[2]);
+            }
+            else {
+                SetSmtLedFloat(led_sel, pink[0], .7f * pink[1], .7f * pink[2]);
+            }
 
             size_t cur_eng = fx_->getEngine();
             uint8_t cur_bank = sManager_->getActiveBank(cur_eng);
@@ -1061,18 +1066,25 @@ namespace chompi
 
             case static_cast<uint16_t>(Hardware::SwId::KEY_18): // mic in, fall through
             case static_cast<uint16_t>(Hardware::SwId::KEY_19): // aux in, fall through
-            case static_cast<uint16_t>(Hardware::SwId::KEY_20): // resample
+            case static_cast<uint16_t>(Hardware::SwId::KEY_20): // resample / overdub toggle
             {
                 if(rising)
                 {
-                    InputSource source;
-                    if(buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_18))
-                        source = InputSource::MIC;
-                    else if(buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_19))
-                        source = InputSource::LINE_IN;
-                    else
-                        source = InputSource::RESAMPLE;
-                    fx_->SetInputSource(source);
+                    if (buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_20)) {
+                        if (fx_->getInputSource() == static_cast<uint8_t>(InputSource::RESAMPLE)) {
+                            fx_->setResampleOverdub(!fx_->getResampleOverdub());
+                        }
+                        else {
+                            fx_->SetInputSource(InputSource::RESAMPLE);
+                            fx_->setResampleOverdub(false);
+                        }
+                    }
+                    else {
+                        InputSource source = (buttonID == static_cast<uint16_t>(Hardware::SwId::KEY_18))
+                                             ? InputSource::MIC
+                                             : InputSource::LINE_IN;
+                        fx_->SetInputSource(source);
+                    }
                 }
                 else if(!rising)
                     return false; // note off falls through

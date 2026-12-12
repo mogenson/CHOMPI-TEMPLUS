@@ -22,6 +22,7 @@ class fxEngine {
 
         engine_ = CHROMATIC;
         record = false;
+        resample_overdub_ = false;
         in_source = InputSource::MIC;
 
         sample_manager_ = sample_manager;
@@ -175,7 +176,7 @@ class fxEngine {
 
         ApplyEnvelopeFollower(size, &monitor[0][0]);
 
-        if (record) {
+        if (record && in_source != InputSource::RESAMPLE) {
             for (size_t i = 0; i < size; i++)
             {
                 const int16_t inl = f2s16(monitor[0][i]);
@@ -215,6 +216,15 @@ class fxEngine {
             out[1][i] *= saturate_makeup_;
             out[2][i] *= saturate_makeup_;
             out[3][i] *= saturate_makeup_;
+
+            if (record && in_source == InputSource::RESAMPLE) {
+                const int16_t inl = f2s16(fclamp(out[0][i] * 10.f, -1.f, 1.f));
+                const int16_t inr = f2s16(fclamp(out[1][i] * 10.f, -1.f, 1.f));
+
+                if (!sample_manager_->stereoWrite(inl, inr)) {
+                    StopRecording();
+                }
+            }
 
             out[0][i] *= gain_ * kFinalGain;
             out[1][i] *= gain_ * kFinalGain;
@@ -476,7 +486,7 @@ class fxEngine {
 
     void StartNewRecording() {
         record = true;
-        sample_manager_->startRecording();
+        sample_manager_->startRecording(in_source == InputSource::RESAMPLE && resample_overdub_);
     }
 
     void StopRecording() {
@@ -490,6 +500,17 @@ class fxEngine {
 
     void SetInputSource(InputSource source) {
         in_source = source;
+        if (source != InputSource::RESAMPLE) {
+            resample_overdub_ = false;
+        }
+    }
+
+    void setResampleOverdub(bool overdub) {
+        resample_overdub_ = overdub;
+    }
+
+    bool getResampleOverdub() const {
+        return resample_overdub_;
     }
 
     uint8_t getInputSource() {
@@ -505,6 +526,7 @@ class fxEngine {
     engineSelection engine_;
     bool input_monitor;
     bool record;
+    bool resample_overdub_;
     InputSource in_source;
     EnvFollower input_env_follower;
     daisysp::DcBlock dcblock_mic_in_;

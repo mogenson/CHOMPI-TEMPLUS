@@ -52,6 +52,8 @@ class sampleManager {
 
         loadFileInfo();
         bufferFilled = false;
+        overdub_recording_ = false;
+        overdub_end_ptr_ = nullptr;
     }
 
     static char bankChar(size_t bank) {
@@ -422,8 +424,16 @@ class sampleManager {
         }
     }
 
-    void startRecording() {
+    void startRecording(bool overdub = false) {
         sdram_rec_ptr_ = sdram_buff_ptr_;
+        overdub_recording_ = overdub && bufferFilled && (bufferSample.start == sdram_buff_ptr_) && (bufferSample.numSamples > 0);
+        if (overdub_recording_) {
+            uint8_t* end_ptr = static_cast<uint8_t*>(sdram_buff_ptr_) + bufferSample.numSamples;
+            overdub_end_ptr_ = (end_ptr <= static_cast<uint8_t*>(sdram_buff_end_)) ? static_cast<void*>(end_ptr) : sdram_buff_end_;
+        }
+        else {
+            overdub_end_ptr_ = nullptr;
+        }
     }
 
     void stopRecording() {
@@ -431,12 +441,17 @@ class sampleManager {
         int16_t* start = static_cast<int16_t*>(sdram_buff_ptr_);
         int16_t* end   = static_cast<int16_t*>(sdram_rec_ptr_);
 
-        size_t buffSize = (end - start) * 2; // Number of stereo frames
+        size_t buffSize = static_cast<size_t>(end - start) * 2; // Number of bytes
+        if (overdub_recording_ && bufferSample.numSamples > buffSize) {
+            buffSize = bufferSample.numSamples;
+        }
 
         bufferSample.numSamples = buffSize;
         bufferSample.start = sdram_buff_ptr_;
         bufferSample.status = SampleStatus::LOADED;
 
+        overdub_recording_ = false;
+        overdub_end_ptr_ = nullptr;
         bufferFilled = true;
     }
 
@@ -444,6 +459,13 @@ class sampleManager {
         int16_t* dst = static_cast<int16_t*>(sdram_rec_ptr_);
         if (static_cast<void*>(dst + 2) > sdram_buff_end_) {
             return false;
+        }
+
+        if (overdub_recording_ && static_cast<void*>(dst + 2) <= overdub_end_ptr_) {
+            int32_t sum_l = static_cast<int32_t>(dst[0]) + static_cast<int32_t>(l);
+            int32_t sum_r = static_cast<int32_t>(dst[1]) + static_cast<int32_t>(r);
+            l = static_cast<int16_t>(std::max<int32_t>(-32768, std::min<int32_t>(32767, sum_l)));
+            r = static_cast<int16_t>(std::max<int32_t>(-32768, std::min<int32_t>(32767, sum_r)));
         }
 
         dst[0] = l;
@@ -532,6 +554,8 @@ class sampleManager {
     void *sdram_rec_ptr_; //For writing new samples to RAM buffer
     void *sdram_end_addr_ = (void *)0xc4000000;
     void *sdram_buff_end_;
+    void *overdub_end_ptr_ = nullptr;
+    bool overdub_recording_ = false;
     bool bufferFilled;
 
     uint8_t active_bank_[2];

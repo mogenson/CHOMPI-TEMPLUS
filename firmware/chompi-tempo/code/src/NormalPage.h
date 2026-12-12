@@ -664,27 +664,28 @@ namespace chompi
                     }
                     else if (fx_->getRecording() && ((!rising && !record_latch_) || (rising && record_latch_))) {
                         fx_->StopRecording();
-                        engines_[fx_->getEngine()]->setSample(14);
-                        if (fx_->getEngine() == CHROMATIC && engines_[SLICE]->getVoiceSlot() == 15) {
-                            engines_[SLICE]->setSample(14);
+                        if (fx_->getInputSource() != static_cast<uint8_t>(InputSource::RESAMPLE)) {
+                            engines_[fx_->getEngine()]->setSample(14);
+                            if (fx_->getEngine() == CHROMATIC && engines_[SLICE]->getVoiceSlot() == 15) {
+                                engines_[SLICE]->setSample(14);
+                            }
+
+                            enc_values[0][0] = enc_defaults[0][0];
+                            enc_values[1][0] = enc_defaults[1][0];
+                            enc_values[0][1] = enc_defaults[0][1];
+                            enc_values[0][2] = enc_defaults[0][2];
+                            enc_values[2][0] = enc_defaults[2][0];
+
+                            for (size_t i = 0; i < kNumEngines; ++i) {
+                                engines_[fx_->getEngine()]->resetGlobalPitchQuant();
+                                engines_[fx_->getEngine()]->setGlobalPitchFree(enc_values[0][0]);
+                                engines_[fx_->getEngine()]->setSampleVolume(enc_values[1][0]);
+                                engines_[fx_->getEngine()]->setStartPoint(enc_values[0][1]);
+                                engines_[fx_->getEngine()]->setEndPoint(enc_values[0][2]);
+                                engines_[fx_->getEngine()]->setMasterCutoff(enc_values[2][0]);
+                            }
+                            record_reset = true;
                         }
-
-                        enc_values[0][0] = enc_defaults[0][0];
-                        enc_values[1][0] = enc_defaults[1][0];
-                        enc_values[0][1] = enc_defaults[0][1];
-                        enc_values[0][2] = enc_defaults[0][2];
-                        enc_values[2][0] = enc_defaults[2][0];
-
-                        for (size_t i = 0; i < kNumEngines; ++i) {
-                            engines_[fx_->getEngine()]->resetGlobalPitchQuant();
-                            engines_[fx_->getEngine()]->setGlobalPitchFree(enc_values[0][0]);
-                            engines_[fx_->getEngine()]->setSampleVolume(enc_values[1][0]);
-                            engines_[fx_->getEngine()]->setStartPoint(enc_values[0][1]);
-                            engines_[fx_->getEngine()]->setEndPoint(enc_values[0][2]);
-                            engines_[fx_->getEngine()]->setMasterCutoff(enc_values[2][0]);
-                        }
-                        record_reset = true;
-
                     }
                 }
  
