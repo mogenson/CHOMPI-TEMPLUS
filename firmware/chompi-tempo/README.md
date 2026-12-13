@@ -1,8 +1,8 @@
-# CHOMPI — TEMPO v1.0 Firmware (TEMPEST Variation)
+# CHOMPI — TEMPO v1.0 Firmware (TEMPLUS Variation)
 
 The pattern generator firmware for **CHOMPI**: the counterpart to TAPE.
 
-## TEMPEST Variation Changes
+## TEMPLUS Variation Changes
 
 - **Multi-note sequencer entry (short press vs. long press)**: In sequencer/latch mode, hardware keyboard keys no longer toggle a note on and off with repeated presses.
   - **Short press (≤ 1000 ms)**: Appends the note to the sequence on key release, allowing duplicate entries of the same key (up to 10 per key). Both the Chromatic and Slice engines share a 10-color LED progression (`red` → `orange` → `yellow` → `green` → `med_green` → `teal` → `med_blue` → `blue` → `purple` → `pink`) to indicate how many times a key appears in the sequence.
@@ -12,8 +12,13 @@ The pattern generator firmware for **CHOMPI**: the counterpart to TAPE.
 - **Chromatic rest key**: In the Chromatic engine's sequencer/latch mode, `KEY_15` (and incoming MIDI note 72) enters a silent rest step on short press (and `KEY_15` removes the last rest on long press) without triggering audio or MIDI notes.
 - **5 sample banks per engine (`a`–`e`)**:
   - **Bank switching & LED colors**: In the shift menu (`CHOMPI` key held with toggle up), pressing the already-active engine key (`KEY_16` for Chromatic, `KEY_17` for Slice) cycles through banks `a`–`e` (`purple` → `orange` → `teal` → `dark_orange` → `yellow_green`), matching TAPE's bank colors. Pressing the inactive engine key switches engines without reloading.
-  - **Loading & completion feedback**: Switching banks stops the sequencer/arpeggiator and mutes that engine while streaming the new bank's 14 samples from the SD card into SDRAM. During loading, the active engine LED and pending keys pulse in the target bank color, loaded keys light solid, failed loads light red, and all loaded keys flash white on completion.
+  - **Loading & completion feedback**: Switching banks stops the sequencer/arpeggiator, chokes granular FX/reverb, and mutes that engine while streaming the new bank's 14 samples from the SD card into SDRAM (locking out button presses until loading completes). During loading, the active engine LED and pending keys pulse in the target bank color, loaded keys light solid, failed loads light red, and all loaded keys flash white on completion.
+  - **Random boot bank & sample**: On boot, each engine selects a random populated bank and loads a random valid sample slot with its `presets.json` parameters.
   - **Cross-bank Save / Copy / Erase & A/B states**: Save (`KEY_25`), Copy (`KEY_24`, including cross-bank SD-to-SD copies), and Erase (`KEY_23`) support targeting any engine and bank. A/B state recall and `presets.json` store per-bank state (legacy 3D `presets.json` files are automatically migrated into bank `a`).
+- **Overdub resampling mode**:
+  - **Resample / Overdub toggle**: In the shift menu (`CHOMPI` key held), pressing `KEY_20` when Resample is already selected toggles overdub mode (SMT LED 4 lights `med_blue` for overdub vs. `pink` for standard overwrite resample).
+  - **Post-FX tap & patch preservation**: Resampling captures the post-FX stereo output (summing into the existing `Buffer` recording with 16-bit saturation when overdubbing) and preserves the active engine's current sample slot and knob settings when recording stops.
+- **Runtime granular delay type toggle**: Holding `KEY_26` (`CHOMPI`) + `ENC_3_SW` for > 1000 ms toggles between `granularDelay` (PTH LED 4 flashes `teal`) and `granularDelay2` (PTH LED 4 flashes `purple`). Short-pressing `ENC_3_SW` while holding `KEY_26` resets the FX encoder parameters on release.
 
 ---
 
